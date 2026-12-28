@@ -11,7 +11,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 3, player
 - [x] Phase 4, home screen
 - [x] Phase 5, playback screen
-- [ ] Phase 6, info and settings
+- [x] Phase 6, info and settings
 - [ ] Phase 7, visual check
 - [ ] Phase 8, packaging
 - [ ] Phase 9, final review
@@ -176,6 +176,45 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   folder for every test (autouse fixtures). Before this, `closeEvent`'s
   settings save and `MpvPlayer`'s log-file option created the real
   `~/.local/share/WindowsBluRay` folder during test runs.
+- Phase 6 plan, decided up front: `stats.py` holds the pure stat helpers
+  (`source_format`, `output_is_hdr`, `needs_hdr_hint`, `format_stats`) plus
+  the `StatsPanel` overlay that refreshes once per second while visible;
+  `settings_dialog.py` holds a `SettingsDialog` with the four section 8.8
+  tabs. The dialog edits the `Settings` object directly and emits signals
+  (`quality_selected`, `deinterlace_selected`, `passthrough_changed`,
+  `brightness_changed`) that `MainWindow` maps to player calls, like every
+  other view. `stats.py` reuses the pure label helpers in `track_menu.py`
+  so codec and channel names stay in one place.
+- Phase 6 decisions: the stats panel reads `player.snapshot()` and shows
+  "—" for anything unknown; section 8.7 needs dropped frames and frame rate,
+  which section 6.5's observe list does not include, so `MpvPlayer` also
+  observes `frame-drop-count` and `container-fps` (additive; the existing
+  tests only assert a subset) and stores target width/height from
+  `video-target-params`. The HDR hint is shown once ever, gated by
+  `settings.hdr_hint_shown` and persisted, as a notice on the video page.
+  `start_with_menu` makes the home "Play movie" load `bd://menu` when there
+  is no resume entry; a resume entry still wins. "Subtitles on by default"
+  turns on the first subtitle track once per playback session, on the first
+  `tracks_changed`, so a later user choice is never overridden. The power
+  timer runs from `start()` to `shutdown()`, checks `winapi.on_battery()`
+  every 10 seconds, and applies a quality preset only when the resolved
+  "auto" preset changes. The dialog's subtitle brightness slider spans the
+  popup's 50..1000 nits; a stored value outside it is clamped for display,
+  like Phase 5. The About tab lists the third-party components as text (the
+  only button it has is "Open log folder"); `THIRD_PARTY.md` arrives with
+  Phase 8.
+- Phase 6: `settings_dialog.py` runs to about 390 lines and `main_window.py`
+  to about 485, past the 350 guideline. The dialog is one cohesive widget
+  class whose four tab builders share its signals and its `Settings` object,
+  and the main window is the single place every intent from the home page,
+  the video page, the settings dialog and the timers is mapped; splitting
+  either would scatter the wiring, like `player/mpv_player.py` in Phase 3
+  and `VideoPage` in Phase 5.
+- Phase 6: the settings dialog edits the shared `Settings` object directly
+  and saves the file on close (`finished`) plus on every live change, so no
+  setting can be changed and lost. Languages, hardware decoding and the
+  library paths only take effect after a restart, and the dialog says so;
+  quality, deinterlacing, passthrough and brightness apply at once.
 
 ## Known issues
 
@@ -188,6 +227,10 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   from another thread` warnings. They come from the real `DriveMonitor`
   thread torn down in `tests/test_startup.py`, predate Phase 5, and are
   harmless noise; the tests all pass.
+- Whether mpv's track-list entries carry `dolby-vision-profile` at all is
+  unconfirmed on real hardware (section 8.7 assumes it). `stats.py` reads it
+  defensively; without it, Dolby Vision content is classified by gamma like
+  any other HDR. Needs a check against a real DV disc (Phase 7).
 
 ## Needs Windows check
 
@@ -229,3 +272,11 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   which entry is selected, which the row labels and "next track" keys rely on.
 - HDR subtitle brightness: the 50..1000 nits slider driving
   `sub-hdr-peak`/`image-subs-hdr-peak` on a real HDR display.
+- `winapi.on_battery()` through `GetSystemPowerStatus` and the ten-second
+  "auto" quality switch on a real laptop, battery unplugged and plugged back
+  in. On the Linux dev machine it always returns `False`.
+- `container-fps`, `frame-drop-count` and `dolby-vision-profile` values in
+  real playback, which the stats panel and the HDR hint rely on.
+- `QDesktopServices.openUrl` opening the library folder, the log folder and
+  (from Phase 8) `THIRD_PARTY.md` on Windows, and the settings dialog and
+  stats panel under real Windows 11 styling and 125/150 percent scaling.

@@ -5,7 +5,9 @@ and the player. It colours the native title bar, remembers the window
 geometry, accepts a dropped folder or ISO and a command-line path, maps the
 home page's and the video page's intent signals to player calls, resolves
 keys through ``keymap`` on the video page, and saves the playback position
-every five seconds and on pause, stop and close.
+every five seconds and on pause, stop and close. Phase 6 added the settings
+dialog, the one-time HDR hint, "subtitles on by default", "start with disc
+menu" and the power-based "auto" quality check every ten seconds.
 """
 
 from __future__ import annotations
@@ -18,12 +20,14 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWi
 from windowsbluray import keymap, winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, Title
+from windowsbluray.player import options as mpv_options
 from windowsbluray.player.base import PlayerBase
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
-from windowsbluray.ui import theme
+from windowsbluray.ui import stats, theme
 from windowsbluray.ui.home_page import HomePage
+from windowsbluray.ui.settings_dialog import SettingsDialog
 from windowsbluray.ui.video_page import VideoPage
 
 log = logging.getLogger(__name__)
@@ -33,6 +37,7 @@ DEFAULT_HEIGHT = 720
 MIN_WIDTH = 800
 MIN_HEIGHT = 500
 RESUME_SAVE_INTERVAL_MS = 5000  # progress is saved every five seconds
+POWER_CHECK_INTERVAL_MS = 10_000  # the power state is checked every ten seconds
 
 
 def _same_root(left: str, right: str) -> bool:
@@ -59,9 +64,16 @@ class MainWindow(QMainWindow):
         self._initial_path = initial_path
         self._disc: DiscInfo | None = None
         self._player_attached = False
+        self._settings_dialog: SettingsDialog | None = None
+        self._subs_applied = False
+        # The preset the player started with, so "auto" only applies a change.
+        self._auto_preset = mpv_options.resolve_preset(self._settings.quality)
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(RESUME_SAVE_INTERVAL_MS)
         self._resume_timer.timeout.connect(self._save_progress)
+        self._power_timer = QTimer(self)
+        self._power_timer.setInterval(POWER_CHECK_INTERVAL_MS)
+        self._power_timer.timeout.connect(self._sync_auto_quality)
         self._build_ui()
         self._connect()
         self._restore_geometry()
@@ -94,6 +106,7 @@ class MainWindow(QMainWindow):
         self._home.menu_requested.connect(self._on_menu)
         self._home.title_activated.connect(self._on_title)
         self._home.drive_selected.connect(self._on_drive_selected)
+        self._home.settings_requested.connect(self._open_settings)
         self._monitor.disc_inserted.connect(self._on_disc_inserted)
         self._monitor.disc_removed.connect(self._on_disc_removed)
         self._monitor.disc_ready.connect(self._on_disc_ready)
@@ -124,17 +137,17 @@ class MainWindow(QMainWindow):
         video.menu_command_requested.connect(self._player.menu_command)
         video.menu_pointer_requested.connect(self._on_menu_pointer)
         video.error_closed.connect(self._go_home)
-        # "Playback info" and "Settings" stay unconnected until the Phase 6
-        # stats panel and settings dialog, like the Phase 4 settings icon.
+        video.settings_requested.connect(self._open_settings)
 
     def _connect_player(self) -> None:
         video = self._video
         self._player.position_changed.connect(video.set_position)
         self._player.duration_changed.connect(video.set_duration)
         self._player.paused_changed.connect(self._on_paused_changed)
-        self._player.tracks_changed.connect(video.set_tracks)
+        self._player.tracks_changed.connect(self._on_tracks_changed)
         self._player.chapters_changed.connect(video.set_chapters)
         self._player.menu_active_changed.connect(video.set_menu_active)
+        self._player.video_info_changed.connect(self._maybe_hdr_hint)
         self._player.buffering_changed.connect(video.set_buffering)
         self._player.volume_changed.connect(video.set_volume)
         self._player.muted_changed.connect(video.set_muted)
@@ -148,11 +161,13 @@ class MainWindow(QMainWindow):
         """Colour the title bar, begin polling and scan an initial path."""
         self._apply_title_bar()
         self._monitor.start()
+        self._power_timer.start()
         if self._initial_path:
             self.scan(self._initial_path)
 
     def shutdown(self) -> None:
         self._resume_timer.stop()
+        self._power_timer.stop()
         self._monitor.stop()
         self._player.stop()
         self._player.shutdown()
@@ -241,6 +256,8 @@ class MainWindow(QMainWindow):
             # window handle, and is never reparented afterwards (section 8.3).
             self._player.attach(self._video.surface.winId())
             self._player_attached = True
+        self._subs_applied = False  # "subtitles on by default" is once per session
+        self._video.set_stats_source(self._player, self._settings)
         self._player.load_disc(info.device, target, start)
         self._monitor.set_playing(True)
         self._resume_timer.start()
@@ -293,10 +310,22 @@ class MainWindow(QMainWindow):
     def _on_deinterlace_selected(self, mode: str) -> None:
         self._settings.deinterlace = mode
         self._player.set_deinterlace(mode)
+        save_settings(self._settings)
 
     def _on_quality_selected(self, preset: str) -> None:
         self._settings.quality = preset
         self._player.apply_quality(preset)
+        save_settings(self._settings)
+
+    def _on_passthrough_changed(self, enabled: bool) -> None:
+        """The settings dialog's passthrough switch applies at once (section 6.4)."""
+        self._player.set_passthrough(enabled)
+        self._video.set_passthrough(enabled)
+        save_settings(self._settings)
+
+    def _on_brightness_changed(self, nits: int) -> None:
+        self._player.set_subtitle_brightness(int(nits))
+        save_settings(self._settings)
 
     def _on_menu_pointer(self, pos: QPoint, is_click: bool) -> None:
         """Forward a pointer event to the disc menu (section 3, fact 6).
@@ -334,6 +363,64 @@ class MainWindow(QMainWindow):
             menu_active=bool(state.get("menu_active")),
         )
 
+    # --- settings, info and power (Phase 6) ----------------------------------
+
+    def _open_settings(self) -> None:
+        """Open the settings dialog; live changes reach the player at once."""
+        if self._settings_dialog is not None and self._settings_dialog.isVisible():
+            self._settings_dialog.raise_()
+            self._settings_dialog.activateWindow()
+            return
+        dialog = SettingsDialog(self._settings, self)
+        dialog.quality_selected.connect(self._on_quality_selected)
+        dialog.deinterlace_selected.connect(self._on_deinterlace_selected)
+        dialog.passthrough_changed.connect(self._on_passthrough_changed)
+        dialog.brightness_changed.connect(self._on_brightness_changed)
+        dialog.finished.connect(lambda _result: save_settings(self._settings))
+        self._settings_dialog = dialog
+        dialog.show()
+
+    def _on_tracks_changed(self, tracks: list) -> None:
+        """Render the tracks, and turn subtitles on once per session (8.8)."""
+        self._video.set_tracks(tracks)
+        if self._subs_applied or not self._settings.subtitles_on:
+            return
+        self._subs_applied = True  # a later user choice is never overridden
+        for entry in tracks:
+            if not isinstance(entry, dict) or entry.get("type") != "sub":
+                continue
+            track_id = entry.get("id")
+            if isinstance(track_id, int) and not isinstance(track_id, bool):
+                self._player.set_subtitle(track_id)
+                return
+
+    def _maybe_hdr_hint(self, _info: dict) -> None:
+        """Show the one-time HDR hint when HDR is tone-mapped to SDR (8.7)."""
+        if self._settings.hdr_hint_shown:
+            return
+        state = self._player.snapshot()
+        video = state.get("video") if isinstance(state.get("video"), dict) else {}
+        tracks = state.get("tracks") if isinstance(state.get("tracks"), list) else []
+        if stats.needs_hdr_hint(video, tracks):
+            self._settings.hdr_hint_shown = True
+            save_settings(self._settings)
+            self._video.show_notice(stats.HDR_HINT_TITLE, stats.HDR_HINT)
+
+    def _sync_auto_quality(self) -> None:
+        """Apply the "auto" quality preset when the power state asks for it.
+
+        Section 6.3: Auto means Performance on battery and Quality otherwise;
+        the power state is checked every ten seconds and applied only on
+        change. An explicit Quality or Performance choice is left alone.
+        """
+        if self._settings.quality != "auto":
+            self._auto_preset = None
+            return
+        desired = mpv_options.resolve_preset("auto", winapi.on_battery())
+        if desired != self._auto_preset:
+            self._auto_preset = desired
+            self._player.apply_quality(desired)
+
     # --- keys and window events ---------------------------------------------
 
     def keyPressEvent(self, event) -> None:
@@ -367,6 +454,8 @@ class MainWindow(QMainWindow):
         resumed = self._resume.resume(info.disc_id) if self._settings.resume_enabled else None
         if resumed is not None:
             target, start = resumed
+        elif self._settings.start_with_menu:
+            target, start = "menu", 0.0
         else:
             target, start = "longest", 0.0
         self._play(target, start)

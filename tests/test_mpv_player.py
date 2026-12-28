@@ -298,6 +298,30 @@ def test_video_info_from_params(player: MpvPlayer) -> None:
     assert video["gamma"] == "auto"
 
 
+def test_video_info_target_params_carry_the_output_size(player: MpvPlayer) -> None:
+    player._m.change("video-target-params", {"dw": 1920, "dh": 1080, "gamma": "pq"})
+    video = player.snapshot()["video"]
+    assert video["target_width"] == 1920
+    assert video["target_height"] == 1080
+    assert video["target_gamma"] == "pq"
+
+
+def test_video_info_dropped_frames_and_frame_rate(player: MpvPlayer) -> None:
+    player._m.change("frame-drop-count", 12)
+    player._m.change("container-fps", 23.976)
+    video = player.snapshot()["video"]
+    assert video["dropped_frames"] == 12
+    assert video["fps"] == 23.976
+
+
+def test_video_info_none_dropped_frames_and_fps_are_handled(player: MpvPlayer) -> None:
+    player._m.change("frame-drop-count", None)
+    player._m.change("container-fps", None)
+    video = player.snapshot()["video"]
+    assert video["dropped_frames"] is None
+    assert video["fps"] is None
+
+
 # --- log lines and failure messages ----------------------------------------
 
 

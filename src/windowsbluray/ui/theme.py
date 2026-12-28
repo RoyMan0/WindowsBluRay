@@ -209,4 +209,37 @@ QSlider::handle:horizontal:hover {{
 QSlider::sub-page:disabled, QSlider::handle:disabled {{
     background: {TEXT_DIM};
 }}
+QLineEdit {{
+    background-color: {SURFACE};
+    color: {TEXT};
+    border: 1px solid {LINE};
+    border-radius: {RADIUS}px;
+    padding: {SPACING / 2}px {SPACING}px;
+    selection-background-color: {ACCENT};
+    selection-color: {BG};
+}}
+QLineEdit:focus {{
+    border: 2px solid {ACCENT};
+}}
+QLineEdit:disabled {{
+    color: {TEXT_DIM};
+}}
+QTabWidget::pane {{
+    border: 1px solid {LINE};
+    border-radius: {RADIUS}px;
+}}
+QTabBar::tab {{
+    background: transparent;
+    color: {TEXT_DIM};
+    border: none;
+    padding: {SPACING}px {SPACING * 2}px;
+    min-height: {CONTROL_MIN_HEIGHT - SPACING * 2}px;
+}}
+QTabBar::tab:hover {{
+    color: {TEXT};
+}}
+QTabBar::tab:selected {{
+    color: {TEXT};
+    border-bottom: 2px solid {ACCENT};
+}}
 """

@@ -23,6 +23,7 @@ from windowsbluray.keymap import Action
 from windowsbluray.ui import theme
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT, BottomBar, TopBar
 from windowsbluray.ui.overlay import MessageOverlay
+from windowsbluray.ui.stats import StatsPanel
 from windowsbluray.ui.surface import VideoSurface
 from windowsbluray.ui.track_menu import (
     ChapterPopup,
@@ -117,6 +118,7 @@ class VideoPage(QWidget):
         self.subtitle_popup = TrackPopup(self)
         self.chapter_popup = ChapterPopup(self)
         self.more_popup = MorePopup(self)
+        self.stats_panel = StatsPanel(self)
         self.message_overlay = MessageOverlay(self)
         self.message_overlay.closed.connect(self._on_message_closed)
 
@@ -159,6 +161,8 @@ class VideoPage(QWidget):
         self.more_popup.quality_selected.connect(self._on_more_quality)
         self.more_popup.playback_info_requested.connect(self.playback_info_requested.emit)
         self.more_popup.settings_requested.connect(self.settings_requested.emit)
+        # "Playback info" toggles the stats panel, which lives on this page.
+        self.playback_info_requested.connect(self._toggle_stats)
         # Bars keep the controls visible while the pointer is over them.
         self.top_bar.pointer_changed.connect(self._on_bar_pointer)
         self.bottom_bar.pointer_changed.connect(self._on_bar_pointer)
@@ -166,6 +170,18 @@ class VideoPage(QWidget):
     @property
     def menu_active(self) -> bool:
         return self._menu_active
+
+    def set_stats_source(self, player, settings) -> None:
+        """Hand the stats panel its data source; called on first playback."""
+        self.stats_panel.set_source(player, settings)
+
+    def _toggle_stats(self) -> None:
+        """Show or hide the playback info panel (key I, the More popup)."""
+        if self.stats_panel.isVisible():
+            self.stats_panel.hide()
+            return
+        self.stats_panel.show()
+        self._place_overlays()
 
     # --- session lifecycle --------------------------------------------------
 
@@ -194,6 +210,7 @@ class VideoPage(QWidget):
         self._menu_active = False
         self.surface.set_menu_mode(False)
         self.surface.set_cursor_hidden(False)
+        self.stats_panel.hide()
         self._activity()
 
     def stop_playback(self) -> None:
@@ -487,6 +504,7 @@ class VideoPage(QWidget):
             self.subtitle_popup,
             self.chapter_popup,
             self.more_popup,
+            self.stats_panel,
             self.message_overlay,
         )
 
@@ -542,6 +560,11 @@ class VideoPage(QWidget):
             )
         if self._open_popup is not None:
             self._place_popup(self._open_popup)
+        if self.stats_panel.isVisible():
+            panel_width = self.stats_panel.width()
+            x = origin.x() + width - panel_width - theme.SPACING
+            y = origin.y() + TOP_BAR_HEIGHT + theme.SPACING
+            self.stats_panel.place(QRect(x, y, panel_width, self.stats_panel.height()))
         if self.message_overlay.isVisible():
             self._place_message()
 

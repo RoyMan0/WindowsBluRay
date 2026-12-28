@@ -24,7 +24,8 @@ log = logging.getLogger(__name__)
 POSITION_INTERVAL = 0.2  # at most five position_changed signals per second
 MAX_LOG_LINES = 50  # warning and error lines kept for a failed message
 
-# Every property MpvPlayer observes (section 6.5). All can be None.
+# Every property MpvPlayer observes (section 6.5). All can be None. The last
+# two feed the playback info panel of section 8.7 (dropped frames, frame rate).
 _OBSERVED = (
     "time-pos",
     "duration",
@@ -38,6 +39,8 @@ _OBSERVED = (
     "video-params",
     "video-target-params",
     "hwdec-current",
+    "frame-drop-count",
+    "container-fps",
     "paused-for-cache",
     "volume",
     "mute",
@@ -72,6 +75,14 @@ def _as_int(value: object) -> int | None:
         return None
     if isinstance(value, (int, float)):
         return int(value)
+    return None
+
+
+def _as_number(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
     return None
 
 
@@ -245,7 +256,13 @@ class MpvPlayer(PlayerBase):
                 active = bool(value)
                 self._state["menu_active"] = active
                 self.menu_active_changed.emit(active)
-        elif name in ("video-params", "video-target-params", "hwdec-current"):
+        elif name in (
+            "video-params",
+            "video-target-params",
+            "hwdec-current",
+            "frame-drop-count",
+            "container-fps",
+        ):
             self._update_video_info(name, value)
         elif name == "paused-for-cache":
             if value is not None:
@@ -291,6 +308,18 @@ class MpvPlayer(PlayerBase):
             params = value if isinstance(value, dict) else {}
             gamma = params.get("gamma")
             info["target_gamma"] = gamma if isinstance(gamma, str) else None
+            width = _as_int(params.get("dw"))
+            if width is None:
+                width = _as_int(params.get("w"))
+            height = _as_int(params.get("dh"))
+            if height is None:
+                height = _as_int(params.get("h"))
+            info["target_width"] = width
+            info["target_height"] = height
+        elif name == "frame-drop-count":
+            info["dropped_frames"] = _as_int(value)
+        elif name == "container-fps":
+            info["fps"] = float(value) if _as_number(value) is not None else None
         else:  # hwdec-current
             info["hwdec"] = value if isinstance(value, str) else None
         self._state["video"] = info

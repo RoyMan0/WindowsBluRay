@@ -13,7 +13,9 @@ from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
 from windowsbluray.keymap import Action
+from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.settings import Settings
+from windowsbluray.ui import theme
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT
 from windowsbluray.ui.video_page import VideoPage
 
@@ -508,3 +510,63 @@ def test_buffering_does_not_replace_an_error(qtbot: QtBot) -> None:
     assert page.message_overlay.title == "Playback failed"
     page.set_buffering(False)
     assert page.message_overlay.isVisible()  # the error stays until closed
+
+
+# --- the playback info panel (Phase 6) -----------------------------------------
+
+
+def test_playback_info_toggles_the_stats_panel(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    assert not page.stats_panel.isVisible()
+    page.playback_info_requested.emit()
+    assert page.stats_panel.isVisible()
+    page.playback_info_requested.emit()
+    assert not page.stats_panel.isVisible()
+
+
+def test_more_popup_playback_info_toggles_the_panel(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page._on_more_requested()
+    rows = {row.text: row for row in page.more_popup.rows()}
+    rows["Playback info"].clicked.emit()
+    assert page.stats_panel.isVisible()
+
+
+def test_stats_panel_starts_hidden_each_session(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.playback_info_requested.emit()
+    assert page.stats_panel.isVisible()
+    page.start_playback("D")
+    assert not page.stats_panel.isVisible()
+
+
+def test_stop_playback_hides_the_panel(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.playback_info_requested.emit()
+    page.stop_playback()
+    assert not page.stats_panel.isVisible()
+
+
+def test_stats_panel_sits_top_right_below_the_top_bar(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.resize(800, 600)
+    page.show()
+    QApplication.processEvents()
+    page.start_playback("D")
+    page.playback_info_requested.emit()
+    QApplication.processEvents()
+    origin = page.surface.mapToGlobal(QPoint(0, 0))
+    panel = page.stats_panel
+    assert panel.x() + panel.width() == origin.x() + page.surface.width() - theme.SPACING
+    assert panel.y() == origin.y() + TOP_BAR_HEIGHT + theme.SPACING
+
+
+def test_set_stats_source_feeds_the_panel(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    player = FakePlayer()
+    page.set_stats_source(player, Settings())
+    player.state["video"] = {"width": 1920, "height": 1080}
+    page.playback_info_requested.emit()
+    assert "1920x1080" in page.stats_panel.text

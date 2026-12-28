@@ -8,17 +8,19 @@ screen's intents, keys, error screen and resume saving work end to end.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from pytestqt.qtbot import QtBot
 
-from windowsbluray import paths
+from windowsbluray import paths, winapi
 from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
-from windowsbluray.ui import main_window
+from windowsbluray.ui import main_window, stats
 from windowsbluray.ui.main_window import MainWindow
 
 
@@ -491,3 +493,185 @@ def test_bdj_notice_reaches_the_video_page(qtbot: QtBot, tmp_path) -> None:
     player.log_line.emit("warn", "", "The disc uses BD-J menus but no Java runtime was found.")
     assert win._video.message_overlay.isVisible()
     assert win._video.message_overlay.title == "Menu needs Java"
+
+
+# --- Phase 6: settings dialog, playback info, HDR hint, power quality ----------
+
+
+def test_home_settings_icon_opens_the_dialog(qtbot: QtBot, tmp_path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    assert win._settings_dialog is not None
+    assert win._settings_dialog.isVisible()
+
+
+def test_video_settings_item_opens_the_dialog(qtbot: QtBot, tmp_path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win._video.settings_requested.emit()
+    assert win._settings_dialog is not None
+    assert win._settings_dialog.isVisible()
+
+
+def test_reopening_settings_keeps_the_one_open_dialog(qtbot: QtBot, tmp_path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    first = win._settings_dialog
+    win._home.settings_requested.emit()
+    assert win._settings_dialog is first
+
+
+def test_dialog_quality_change_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    win._settings_dialog._quality_combo.setCurrentIndex(2)  # Performance
+    assert player.calls[-1] == ("apply_quality", ("performance",))
+    assert win._settings.quality == "performance"
+
+
+def test_dialog_passthrough_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    win._settings_dialog._passthrough_check.setChecked(True)
+    assert player.calls[-1] == ("set_passthrough", (True,))
+    assert win._video.bottom_bar._volume_slider.isEnabled() is False
+
+
+def test_dialog_brightness_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    win._settings_dialog._brightness_slider.setValue(400)
+    assert player.calls[-1] == ("set_subtitle_brightness", (400,))
+
+
+def test_dialog_saves_on_close(qtbot: QtBot, tmp_path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    win._settings_dialog._audio_language.setText("en")
+    win._settings_dialog.close()
+    saved = json.loads((paths.data_dir() / "settings.json").read_text())
+    assert saved["audio_language"] == "en"
+
+
+def test_playback_info_toggles_the_stats_panel(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()  # overlays only place while the window is visible
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert win._video.stats_panel._player is player
+    win._video.playback_info_requested.emit()
+    assert win._video.stats_panel.isVisible()
+    win._video.playback_info_requested.emit()
+    assert not win._video.stats_panel.isVisible()
+
+
+def test_hdr_hint_shows_once(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()  # overlays only place while the window is visible
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    video = {"gamma": "pq", "target_gamma": "srgb"}
+    player.state["video"] = video
+    player.video_info_changed.emit(video)
+    assert win._video.message_overlay.isVisible()
+    assert win._video.message_overlay.title == stats.HDR_HINT_TITLE
+    assert win._video.message_overlay.detail == stats.HDR_HINT
+    assert win._settings.hdr_hint_shown is True
+    win._video.message_overlay.closed.emit()
+    video_again = {"gamma": "pq", "target_gamma": "srgb"}
+    player.state["video"] = video_again
+    player.video_info_changed.emit(video_again)
+    assert not win._video.message_overlay.isVisible()  # once ever, not per session
+
+
+def test_hdr_hint_is_persisted(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    video = {"gamma": "pq", "target_gamma": "srgb"}
+    player.state["video"] = video
+    player.video_info_changed.emit(video)
+    saved = json.loads((paths.data_dir() / "settings.json").read_text())
+    assert saved["hdr_hint_shown"] is True
+
+
+def test_hdr_hint_not_shown_for_hdr_output(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    video = {"gamma": "pq", "target_gamma": "pq"}
+    player.state["video"] = video
+    player.video_info_changed.emit(video)
+    assert not win._video.message_overlay.isVisible()
+    assert win._settings.hdr_hint_shown is False
+
+
+def test_subtitles_on_by_default_applies_once(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.subtitles_on = True
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    tracks = [{"id": 1, "type": "audio", "selected": True}, {"id": 4, "type": "sub", "lang": "en"}]
+    player.tracks_changed.emit(tracks)
+    assert player.calls[-1] == ("set_subtitle", (4,))
+    player.tracks_changed.emit(tracks)
+    assert sum(1 for call in player.calls if call[0] == "set_subtitle") == 1
+
+
+def test_subtitles_off_by_default_does_nothing(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.tracks_changed.emit([{"id": 4, "type": "sub", "lang": "en"}])
+    assert not any(call[0] == "set_subtitle" for call in player.calls)
+
+
+def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.start_with_menu = True
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert player.loaded == ("/disc", "menu", 0.0)
+
+
+def test_resume_wins_over_start_with_menu(qtbot: QtBot, tmp_path) -> None:
+    resume = ResumeStore(tmp_path / "resume.json")
+    resume.record("abc123", 800, 3735.0, 8040.0, "Test")
+    win, player, mon = make_window(qtbot, tmp_path, resume=resume)
+    win._settings.start_with_menu = True
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert player.loaded == ("/disc", "mpls/00800", 3730.0)
+
+
+def test_power_sync_applies_performance_on_battery(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win._sync_auto_quality()
+    assert player.calls[-1] == ("apply_quality", ("performance",))
+    win._sync_auto_quality()  # the state did not change: nothing new is applied
+    assert sum(1 for call in player.calls if call[0] == "apply_quality") == 1
+
+
+def test_power_sync_applies_quality_on_ac(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win._sync_auto_quality()
+    monkeypatch.setattr(winapi, "on_battery", lambda: False)
+    win._sync_auto_quality()
+    assert player.calls[-1] == ("apply_quality", ("quality",))
+
+
+def test_power_sync_leaves_explicit_quality_alone(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._settings.quality = "performance"
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win._sync_auto_quality()
+    assert not any(call[0] == "apply_quality" for call in player.calls)
+
+
+def test_power_timer_runs_while_the_window_runs(qtbot: QtBot, tmp_path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win.start()
+    assert win._power_timer.isActive()
+    win.shutdown()
+    assert not win._power_timer.isActive()
