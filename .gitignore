@@ -19,6 +19,7 @@ keydb*
 *.iso
 *.m2ts
 *.log
+*.broken
 .env*
 settings.json
 resume.json
@@ -33,3 +34,4 @@ Thumbs.db
 .opencode/
 .claude/
 screenshots/
+*.egg-info/
