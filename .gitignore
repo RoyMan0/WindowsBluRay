@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Third-party binaries are downloaded, never committed
+vendor/
+*.dll
+*.exe
+*.7z
+
+# Never commit: keys, disc content, logs, local state
+KEYDB*
+keydb*
+*.iso
+*.m2ts
+*.log
+.env*
+settings.json
+resume.json
+
+# Local notes and OS or editor files
+*.pdf
+._*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.opencode/
+.claude/
+screenshots/
