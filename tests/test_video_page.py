@@ -1,0 +1,510 @@
+"""Tests for the playback screen (PLAN.md sections 8.3, 8.5 and 8.6).
+
+The video page is a view: these tests drive its state methods, check the
+rendered overlays and the intent signals, and check the auto-hide rules and
+the disc-menu pointer forwarding. No player, disc or libmpv is needed.
+"""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QApplication
+from pytestqt.qtbot import QtBot
+
+from windowsbluray.keymap import Action
+from windowsbluray.settings import Settings
+from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT
+from windowsbluray.ui.video_page import VideoPage
+
+AUDIO_TRACKS = [
+    {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "channels": "7.1"},
+    {"id": 2, "type": "audio", "lang": "de", "codec": "dts-hd-ma"},
+    {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
+    {"id": 5, "type": "sub", "lang": "fr", "codec": "hdmv-pgs"},
+]
+
+CHAPTERS = [{"time": 0.0, "title": "Scene 1"}, {"time": 60.0, "title": ""}]
+
+
+def make_page(qtbot: QtBot, settings: Settings | None = None) -> VideoPage:
+    page = VideoPage(settings if settings is not None else Settings())
+    qtbot.addWidget(page)
+    page.show()
+    return page
+
+
+def enter_overlay(overlay) -> None:
+    from PySide6.QtGui import QEnterEvent
+
+    event = QEnterEvent(QPoint(1, 1), QPoint(1, 1), QPoint(1, 1))
+    overlay.enterEvent(event)
+
+
+def leave_overlay(overlay) -> None:
+    from PySide6.QtGui import QEnterEvent
+
+    event = QEnterEvent(QPoint(1, 1), QPoint(1, 1), QPoint(1, 1))
+    overlay.leaveEvent(event)
+
+
+# --- the surface --------------------------------------------------------------
+
+
+def test_surface_is_a_native_black_window(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.resize(400, 300)
+    QApplication.processEvents()
+    surface = page.surface
+    assert surface.testAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+    assert surface.testAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
+    assert surface.focusPolicy() == Qt.FocusPolicy.NoFocus
+    image = surface.grab().toImage()
+    assert image.pixelColor(200, 150).name() == "#000000"
+
+
+def test_single_click_toggles_pause_after_the_double_click_delay(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    pauses: list[bool] = []
+    page.play_pause_requested.connect(lambda: pauses.append(True))
+    interval = QApplication.doubleClickInterval()
+    qtbot.mouseClick(page.surface, Qt.MouseButton.LeftButton, pos=QPoint(100, 100))
+    assert pauses == []  # delayed so a double-click does not also pause
+    qtbot.wait(interval + 200)
+    assert pauses == [True]
+
+
+def test_double_click_goes_fullscreen_and_does_not_pause(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    doubles: list[bool] = []
+    pauses: list[bool] = []
+    page.surface.double_clicked.connect(lambda: doubles.append(True))
+    page.play_pause_requested.connect(lambda: pauses.append(True))
+    qtbot.mouseDClick(page.surface, Qt.MouseButton.LeftButton, pos=QPoint(100, 100))
+    qtbot.wait(2 * QApplication.doubleClickInterval())
+    assert doubles == [True]
+    assert pauses == []
+
+
+# --- session state ------------------------------------------------------------
+
+
+def test_start_playback_resets_and_shows(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_position(99.0)
+    page.set_duration(500.0)
+    page.start_playback("Demo Disc")
+    assert page.top_bar._disc_name.text() == "Demo Disc"
+    assert page._position == 0.0
+    assert page.bottom_bar._elapsed.text() == "0:00"
+    assert page.top_bar.isVisible()
+    assert page.bottom_bar.isVisible()
+    assert page._hide_timer.isActive()
+
+
+def test_position_and_duration_render(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_position(3725.0)
+    page.set_duration(8040.0)
+    assert page.bottom_bar._elapsed.text() == "1:02:05"
+    assert page.bottom_bar._total.text() == "2:14:00"
+    assert page.bottom_bar.seek.position == 3725.0
+    assert page.bottom_bar.seek.duration == 8040.0
+
+
+def test_stop_playback_hides_everything(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.stop_playback()
+    assert not page.top_bar.isVisible()
+    assert not page.bottom_bar.isVisible()
+    assert not page.message_overlay.isVisible()
+    assert page._hide_timer.isActive() is False
+
+
+# --- auto-hide ----------------------------------------------------------------
+
+
+def test_controls_hide_after_the_timeout(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_hide_timeout()
+    assert not page.top_bar.isVisible()
+    assert not page.bottom_bar.isVisible()
+    assert page.surface.cursor().shape() == Qt.CursorShape.BlankCursor
+
+
+def test_paused_controls_stay_visible(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_hide_timeout()
+    assert not page.bottom_bar.isVisible()
+    page.set_paused(True)
+    assert page.bottom_bar.isVisible()  # pausing shows them again
+    page._on_hide_timeout()
+    assert page.bottom_bar.isVisible()  # and they stay while paused
+
+
+def test_open_popup_keeps_controls_visible(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_audio_requested()
+    assert page.audio_popup.isVisible()
+    page._on_hide_timeout()
+    assert page.bottom_bar.isVisible()
+    assert page.audio_popup.isVisible()
+
+
+def test_pointer_over_a_bar_keeps_controls_visible(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_hide_timeout()
+    assert not page.bottom_bar.isVisible()
+    enter_overlay(page.top_bar)
+    assert page.top_bar.isVisible()  # any mouse movement shows them
+    page._on_hide_timeout()
+    assert page.bottom_bar.isVisible()  # the pointer is over a bar
+    leave_overlay(page.top_bar)
+    page._on_hide_timeout()
+    assert not page.bottom_bar.isVisible()
+
+
+def test_menu_mode_hides_the_bottom_bar(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.set_menu_active(True)
+    assert page.surface.menu_mode is True
+    assert not page.bottom_bar.isVisible()  # it would cover menu buttons
+    assert page.top_bar.isVisible()  # the top bar, with Back, may appear
+    page._activity()  # mouse movement during the menu
+    assert not page.bottom_bar.isVisible()
+    page.set_menu_active(False)
+    page._activity()
+    assert page.bottom_bar.isVisible()
+
+
+def test_sync_overlays_hides_them_when_the_page_is_hidden(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.hide()
+    page.sync_overlays()
+    for overlay in page._all_overlays():
+        assert not overlay.isVisible()
+
+
+def test_overlays_follow_the_window(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.resize(1000, 600)
+    page.move(100, 100)
+    QApplication.processEvents()
+    page.start_playback("D")
+    QApplication.processEvents()
+    # Compare against the surface's real global position: the offscreen
+    # platform may add a frame offset to where the window is placed.
+    origin = page.surface.mapToGlobal(QPoint(0, 0))
+    assert page.top_bar.x() == origin.x()
+    assert page.top_bar.y() == origin.y()
+    assert page.top_bar.width() == 1000
+    assert page.top_bar.height() == TOP_BAR_HEIGHT
+    assert page.bottom_bar.y() == origin.y() + 600 - BOTTOM_BAR_HEIGHT
+    assert page.bottom_bar.height() == BOTTOM_BAR_HEIGHT
+
+
+# --- disc-menu pointer forwarding ----------------------------------------------
+
+
+def test_menu_pointer_events_are_forwarded(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_menu_active(True)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 20))
+    page.surface.pointer_clicked.emit(QPoint(30, 40))
+    assert events == [(QPoint(10, 20), False), (QPoint(30, 40), True)]
+
+
+def test_no_pointer_forwarding_outside_menu_mode(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 20))
+    assert events == []  # moves only matter while a menu is active
+
+
+def test_surface_click_closes_a_popup_instead_of_pausing(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_audio_requested()
+    pauses: list[bool] = []
+    page.play_pause_requested.connect(lambda: pauses.append(True))
+    page.surface.clicked.emit()
+    assert not page.audio_popup.isVisible()
+    assert pauses == []
+
+
+# --- the key map ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "signal"),
+    [
+        (Action.PLAY_PAUSE, "play_pause_requested"),
+        (Action.BACK_10, "back_10_requested"),
+        (Action.FORWARD_10, "forward_10_requested"),
+        (Action.PREV_CHAPTER, "prev_chapter_requested"),
+        (Action.NEXT_CHAPTER, "next_chapter_requested"),
+        (Action.MUTE, "mute_requested"),
+        (Action.FULLSCREEN, "fullscreen_requested"),
+        (Action.EXIT_FULLSCREEN, "fullscreen_requested"),
+        (Action.PLAYBACK_INFO, "playback_info_requested"),
+        (Action.OPEN_DISC_MENU, "menu_requested"),
+        (Action.GO_HOME, "go_home_requested"),
+    ],
+)
+def test_perform_relays_simple_actions(qtbot: QtBot, action: Action, signal: str) -> None:
+    page = make_page(qtbot)
+    fired: list[tuple] = []
+    getattr(page, signal).connect(lambda *args: fired.append(args))
+    page.perform(action)
+    assert fired == [()]
+
+
+@pytest.mark.parametrize(
+    ("action", "command"),
+    [
+        (Action.MENU_LEFT, "left"),
+        (Action.MENU_RIGHT, "right"),
+        (Action.MENU_UP, "up"),
+        (Action.MENU_DOWN, "down"),
+        (Action.MENU_SELECT, "select"),
+        (Action.MENU_PREV, "back"),
+        (Action.MENU_POPUP, "popup"),
+        (Action.MENU_MENU, "menu"),
+    ],
+)
+def test_perform_forwards_menu_commands(qtbot: QtBot, action: Action, command: str) -> None:
+    page = make_page(qtbot)
+    commands: list[str] = []
+    page.menu_command_requested.connect(commands.append)
+    page.perform(action)
+    assert commands == [command]
+
+
+def test_volume_keys_clamp_at_the_ends(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    volumes: list[int] = []
+    page.volume_selected.connect(volumes.append)
+    page.set_volume(98)
+    page.perform(Action.VOLUME_UP)
+    page.set_volume(2)
+    page.perform(Action.VOLUME_DOWN)
+    assert volumes == [100, 0]
+
+
+def test_deinterlace_cycles(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    modes: list[str] = []
+    page.deinterlace_selected.connect(modes.append)
+    page.perform(Action.CYCLE_DEINTERLACE)
+    page.perform(Action.CYCLE_DEINTERLACE)
+    page.perform(Action.CYCLE_DEINTERLACE)
+    assert modes == ["yes", "no", "auto"]
+
+
+def test_next_audio_and_subtitle_track(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    audio: list[int] = []
+    subtitles: list[object] = []
+    page.audio_selected.connect(audio.append)
+    page.subtitle_selected.connect(subtitles.append)
+    page.perform(Action.NEXT_AUDIO)  # nothing chosen yet: the first track
+    page.perform(Action.NEXT_SUBTITLE)
+    assert audio == [1]
+    assert subtitles == [4]
+    page._last_track["audio"] = 2
+    page.perform(Action.NEXT_AUDIO)  # wraps around
+    assert audio == [1, 1]
+
+
+def test_selected_flag_marks_the_current_track(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks([{"id": 1, "type": "audio", "selected": True}, {"id": 2, "type": "audio"}])
+    audio: list[int] = []
+    page.audio_selected.connect(audio.append)
+    page.perform(Action.NEXT_AUDIO)
+    assert audio == [2]
+
+
+# --- popups -------------------------------------------------------------------
+
+
+def test_audio_popup_selection(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_audio_requested()
+    rows = page.audio_popup.rows()
+    assert [row.text for row in rows] == [
+        "English · Dolby TrueHD · 7.1",
+        "German · DTS-HD MA",
+    ]
+    audio: list[int] = []
+    page.audio_selected.connect(audio.append)
+    rows[1].clicked.emit()
+    assert audio == [2]
+    assert not page.audio_popup.isVisible()  # selecting closes the popup
+    assert page._last_track["audio"] == 2
+
+
+def test_subtitle_off_row(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_subtitles_requested()
+    rows = page.subtitle_popup.rows()
+    assert rows[0].text == "Off"
+    subtitles: list[object] = []
+    page.subtitle_selected.connect(subtitles.append)
+    rows[0].clicked.emit()
+    assert subtitles == [None]
+    assert not page.subtitle_popup.isVisible()
+
+
+def test_subtitle_brightness_follows_the_settings(qtbot: QtBot) -> None:
+    settings = Settings()
+    settings.subtitle_brightness = 200
+    page = make_page(qtbot, settings=settings)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_subtitles_requested()
+    slider = page.subtitle_popup.brightness_slider
+    assert slider is not None
+    assert slider.value() == 200
+    values: list[int] = []
+    page.subtitle_brightness_selected.connect(values.append)
+    slider.setValue(500)
+    assert values == [500]
+
+
+def test_chapter_ticks_and_selection(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_chapters(CHAPTERS)
+    assert page.bottom_bar.seek._chapters == [0.0, 60.0]
+    page._on_chapters_requested()
+    rows = page.chapter_popup.rows()
+    assert rows[0].text == "1. 0:00 · Scene 1"
+    assert rows[1].text == "2. 1:00"
+    seeks: list[float] = []
+    page.seek_requested.connect(seeks.append)
+    rows[1].clicked.emit()
+    assert seeks == [60.0]
+    assert not page.chapter_popup.isVisible()
+
+
+def test_open_chapters_rebuild_live(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page._on_chapters_requested()
+    page.set_chapters(CHAPTERS)
+    assert len(page.chapter_popup.rows()) == 2
+
+
+def test_more_popup_actions(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page._on_more_requested()
+    assert page.more_popup.isVisible()
+    rows = {row.text: row for row in page.more_popup.rows()}
+    deinterlace: list[str] = []
+    quality: list[str] = []
+    menus: list[bool] = []
+    titles: list[bool] = []
+    page.deinterlace_selected.connect(deinterlace.append)
+    page.quality_selected.connect(quality.append)
+    page.menu_requested.connect(lambda: menus.append(True))
+    page.titles_requested.connect(lambda: titles.append(True))
+    rows["On"].clicked.emit()
+    assert deinterlace == ["yes"]
+    assert page._deinterlace == "yes"
+    assert not page.more_popup.isVisible()
+    page._on_more_requested()
+    rows = {row.text: row for row in page.more_popup.rows()}
+    assert rows["On"].checked  # the check mark follows the current value
+    rows["Performance"].clicked.emit()
+    assert quality == ["performance"]
+    page._on_more_requested()
+    rows = {row.text: row for row in page.more_popup.rows()}
+    rows["Disc menu"].clicked.emit()
+    assert menus == [True]
+    page._on_more_requested()
+    rows = {row.text: row for row in page.more_popup.rows()}
+    rows["All titles"].clicked.emit()
+    assert titles == [True]
+
+
+def test_toggling_a_popup_closed(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page._on_more_requested()
+    assert page.more_popup.isVisible()
+    page._on_more_requested()  # the same button again
+    assert not page.more_popup.isVisible()
+    page._on_audio_requested()
+    assert page.audio_popup.isVisible()
+    page._on_more_requested()  # opening another closes the first
+    assert not page.audio_popup.isVisible()
+    assert page.more_popup.isVisible()
+
+
+# --- errors, notices and buffering ---------------------------------------------
+
+
+def test_error_screen(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.show_error("This disc is encrypted. Playing it needs an AACS library.")
+    assert page.message_overlay.isVisible()
+    assert page.message_overlay.title == "This disc is encrypted"
+    assert page.message_overlay.detail == "Playing it needs an AACS library."
+    assert page.message_overlay.has_copy_button()  # every error screen has one
+    closed: list[bool] = []
+    page.error_closed.connect(lambda: closed.append(True))
+    page.message_overlay.closed.emit()
+    assert closed == [True]
+    assert not page.message_overlay.isVisible()
+
+
+def test_bdj_notice_shows_once(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.feed_log("warn", "", "The disc uses BD-J menus but no Java runtime was found.")
+    assert page.message_overlay.isVisible()
+    assert page.message_overlay.title == "Menu needs Java"
+    assert "Java" in page.message_overlay.detail
+    assert page.message_overlay.has_copy_button() is False  # a notice, not an error
+    page.message_overlay.closed.emit()
+    assert not page.message_overlay.isVisible()
+    page.feed_log("warn", "", "uses BD-J menus again")
+    assert not page.message_overlay.isVisible()  # only once per session
+    page.start_playback("D")
+    page.feed_log("warn", "", "uses BD-J menus")
+    assert page.message_overlay.isVisible()  # a new session may show it again
+
+
+def test_info_log_lines_are_ignored(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.feed_log("info", "", "uses BD-J menus")
+    assert not page.message_overlay.isVisible()
+
+
+def test_buffering_message(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_buffering(True)
+    assert page.message_overlay.isVisible()
+    assert page.message_overlay.title == "Buffering..."
+    page.set_buffering(False)
+    assert not page.message_overlay.isVisible()
+
+
+def test_buffering_does_not_replace_an_error(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.show_error("Playback failed. The disc could not be read.")
+    page.set_buffering(True)
+    assert page.message_overlay.title == "Playback failed"
+    page.set_buffering(False)
+    assert page.message_overlay.isVisible()  # the error stays until closed

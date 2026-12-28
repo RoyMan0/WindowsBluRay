@@ -1,21 +1,35 @@
-"""Tests for the main window (PLAN.md sections 8.2 and 9).
+"""Tests for the main window (PLAN.md sections 8.2, 8.5 and 9).
 
 A stub drive monitor and a FakePlayer keep these tests off real threads, discs
-and libmpv. They check geometry, the initial scan, and that the home page's
-intents reach the player with the right arguments.
+and libmpv. They check geometry, the initial scan, that the home page's
+intents reach the player with the right arguments, and that the playback
+screen's intents, keys, error screen and resume saving work end to end.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Signal
+import pytest
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
+from PySide6.QtGui import QKeyEvent
 from pytestqt.qtbot import QtBot
 
+from windowsbluray import paths
 from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.ui import main_window
 from windowsbluray.ui.main_window import MainWindow
+
+
+@pytest.fixture(autouse=True)
+def hermetic_data_dir(tmp_path, monkeypatch):
+    """Keep every file write inside the temporary folder.
+
+    Without this, ``closeEvent`` saves the settings to the real per-user data
+    folder (PLAN.md section 7.1), which leaks test state into the machine.
+    """
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
 
 
 class StubMonitor(QObject):
@@ -32,6 +46,7 @@ class StubMonitor(QObject):
         self.scan_requests: list[str] = []
         self.started = False
         self.stopped = False
+        self.playing: list[bool] = []
 
     def start(self) -> None:
         self.started = True
@@ -41,6 +56,9 @@ class StubMonitor(QObject):
 
     def request_scan(self, path: str) -> None:
         self.scan_requests.append(path)
+
+    def set_playing(self, playing: bool) -> None:
+        self.playing.append(playing)
 
 
 def make_disc(device: str = "/disc", disc_id: str = "abc123", name: str = "Test Disc") -> DiscInfo:
@@ -253,3 +271,223 @@ def test_save_geometry_updates_settings(qtbot: QtBot, tmp_path, monkeypatch) -> 
     parts = win._settings.window_geometry.split(",")
     assert parts[2] == "900"
     assert parts[3] == "600"
+
+
+# --- playback screen integration (Phase 5) ---------------------------------
+
+
+def press(win: MainWindow, key: int, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+    """Send a key press to the main window, as Qt would."""
+    event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
+    win.keyPressEvent(event)
+
+
+def start_with_position(win: MainWindow, player: FakePlayer, position: float = 3735.0) -> None:
+    """Put the fake player into a resumable mid-film state."""
+    player.state["playlist"] = 800
+    player.state["duration"] = 8040.0
+    player.set_position(position)
+
+
+def test_first_playback_attaches_the_player_once(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._on_play()  # already attached: a second attach would lose the window
+    assert win._player_attached is True
+    attaches = [call for call in player.calls if call[0] == "attach"]
+    assert len(attaches) == 1
+    assert win._stack.currentIndex() == 1  # the video page is showing
+
+
+def test_play_pauses_the_drive_monitor_and_home_resumes_it(qtbot: QtBot, tmp_path) -> None:
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert mon.playing == [True]
+    assert win._resume_timer.isActive()
+    win._go_home()
+    assert mon.playing == [True, False]
+    assert win._resume_timer.isActive() is False
+    assert win._stack.currentIndex() == 0
+
+
+def test_keys_only_reach_the_player_during_playback(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    press(win, Qt.Key.Key_Space)  # on the home page nothing happens
+    assert not player.called("toggle_pause")
+    win._on_play()
+    press(win, Qt.Key.Key_Space)
+    assert player.called("toggle_pause")
+    press(win, Qt.Key.Key_Right)
+    assert player.calls[-1] == ("seek_by", (10,))
+    press(win, Qt.Key.Key_Left)
+    assert player.calls[-1] == ("seek_by", (-10,))
+    press(win, Qt.Key.Key_Up)
+    assert player.calls[-1] == ("set_volume", (100,))  # clamped at the top
+
+
+def test_backspace_goes_home_and_stops_the_player(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    press(win, Qt.Key.Key_Backspace)
+    assert win._stack.currentIndex() == 0
+    assert player.called("stop")
+    assert mon.playing == [True, False]
+
+
+def test_menu_pointer_is_forwarded_with_normalised_coordinates(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    # The picture fills the 1920x1080 surface, so the middle is 0.5, 0.5.
+    win._video.menu_pointer_requested.emit(QPoint(960, 540), True)
+    assert player.calls[-1] == ("menu_command", ("mouse-click", 0.5, 0.5))
+    win._video.menu_pointer_requested.emit(QPoint(0, 0), False)
+    assert player.calls[-1] == ("menu_command", ("mouse-move", 0.0, 0.0))
+
+
+def test_menu_keys_reach_the_player(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.menu_active_changed.emit(True)
+    press(win, Qt.Key.Key_Left)
+    assert player.calls[-1] == ("menu_command", ("left", None, None))
+    press(win, Qt.Key.Key_Return)
+    assert player.calls[-1] == ("menu_command", ("select", None, None))
+    player.menu_active_changed.emit(False)
+    press(win, Qt.Key.Key_Left)  # back to seeking
+    assert player.calls[-1] == ("seek_by", (-10,))
+
+
+def test_failed_shows_the_error_screen_and_closing_it_goes_home(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()  # overlays only place while the window is visible
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.fail("This disc is encrypted. Playing it needs an AACS library.")
+    assert win._stack.currentIndex() == 1
+    assert win._video.message_overlay.isVisible()
+    assert win._video.message_overlay.title == "This disc is encrypted"
+    win._video.message_overlay.closed.emit()
+    assert win._stack.currentIndex() == 0
+
+
+def test_ended_goes_home_and_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player, position=1000.0)
+    player.end_playback()
+    assert win._stack.currentIndex() == 0
+    assert player.called("stop")
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 1000.0
+    # The home page now offers the resume point.
+    assert "Resume at" in win._home._play_button.text()
+
+
+def test_ended_near_the_end_deletes_the_resume_entry(qtbot: QtBot, tmp_path) -> None:
+    resume = ResumeStore(tmp_path / "resume.json")
+    resume.record("abc123", 800, 3735.0, 8040.0, "Test")
+    win, player, mon = make_window(qtbot, tmp_path, resume=resume)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player, position=8000.0)  # past 95 percent
+    player.end_playback()
+    assert win._resume.get("abc123") is None
+    assert win._home._play_button.text() == "Play movie"  # nothing left to resume
+
+
+def test_pause_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)
+    player.set_paused(True)
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0
+
+
+def test_close_while_playing_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)
+    win.close()
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0
+    assert player.called("shutdown")
+
+
+def test_disc_menu_during_play_saves_then_loads_the_menu(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)
+    win._video.menu_requested.emit()  # the More popup's "Disc menu"
+    assert player.loaded == ("/disc", "menu", 0.0)
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0
+
+
+def test_resume_disabled_hides_the_button_and_skips_saving(qtbot: QtBot, tmp_path) -> None:
+    resume = ResumeStore(tmp_path / "resume.json")
+    resume.record("abc123", 800, 3735.0, 8040.0, "Test")
+    win, player, mon = make_window(qtbot, tmp_path, resume=resume)
+    win._settings.resume_enabled = False
+    mon.disc_ready.emit(make_disc())
+    assert win._home._play_button.text() == "Play movie"
+    win._on_play()
+    assert player.loaded == ("/disc", "longest", 0.0)  # no resume despite the entry
+    start_with_position(win, player)
+    win._go_home()
+    assert win._resume.get("abc123").position == 3735.0  # the entry was left alone
+
+
+def test_passthrough_disables_the_volume_slider(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.passthrough = True
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert win._video.bottom_bar._volume_slider.isEnabled() is False
+    assert "receiver" in win._video.bottom_bar._volume_slider.toolTip()
+
+
+def test_deinterlace_and_quality_reach_the_player_and_settings(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._video._on_more_deinterlace("yes")
+    assert player.calls[-1] == ("set_deinterlace", ("yes",))
+    assert win._settings.deinterlace == "yes"
+    win._video._on_more_quality("performance")
+    assert player.calls[-1] == ("apply_quality", ("performance",))
+    assert win._settings.quality == "performance"
+
+
+def test_mute_toggles(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._video.mute_requested.emit()
+    assert player.calls[-1] == ("set_muted", (True,))
+    win._video.mute_requested.emit()
+    assert player.calls[-1] == ("set_muted", (False,))
+
+
+def test_bdj_notice_reaches_the_video_page(qtbot: QtBot, tmp_path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()  # overlays only place while the window is visible
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.log_line.emit("warn", "", "The disc uses BD-J menus but no Java runtime was found.")
+    assert win._video.message_overlay.isVisible()
+    assert win._video.message_overlay.title == "Menu needs Java"

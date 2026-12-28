@@ -159,4 +159,54 @@ QComboBox QAbstractItemView {{
 QMessageBox {{
     background-color: {SURFACE};
 }}
+QWidget[role="overlay"] {{
+    background-color: {SURFACE};
+    border-radius: {RADIUS}px;
+}}
+QWidget[role="panel"] {{
+    background-color: {SURFACE};
+    border: 1px solid {LINE};
+    border-radius: {RADIUS}px;
+}}
+QWidget[role="seekbar"], QWidget[role="row"], QWidget[role="row-sub"] {{
+    background: transparent;
+}}
+QWidget[role="row"]:hover, QWidget[role="row-sub"]:hover {{
+    background-color: {SURFACE_HOVER};
+    border-radius: {RADIUS}px;
+}}
+QLabel[role="header"] {{
+    color: {TEXT_DIM};
+    font-size: {SECONDARY_SIZE}px;
+    padding: {SPACING / 2}px {SPACING}px 0 {SPACING}px;
+}}
+QScrollArea[role="menu"] {{
+    background: transparent;
+    border: none;
+}}
+QScrollArea[role="menu"] > QWidget, QScrollArea[role="menu"] > QWidget > QWidget {{
+    background: transparent;
+}}
+QSlider::groove:horizontal {{
+    height: 4px;
+    background: {LINE};
+    border-radius: 2px;
+}}
+QSlider::sub-page:horizontal {{
+    background: {ACCENT};
+    border-radius: 2px;
+}}
+QSlider::handle:horizontal {{
+    width: 12px;
+    height: 12px;
+    margin: -4px 0;
+    border-radius: 6px;
+    background: {TEXT};
+}}
+QSlider::handle:horizontal:hover {{
+    background: {ACCENT};
+}}
+QSlider::sub-page:disabled, QSlider::handle:disabled {{
+    background: {TEXT_DIM};
+}}
 """

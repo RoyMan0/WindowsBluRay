@@ -10,7 +10,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 2, support code
 - [x] Phase 3, player
 - [x] Phase 4, home screen
-- [ ] Phase 5, playback screen
+- [x] Phase 5, playback screen
 - [ ] Phase 6, info and settings
 - [ ] Phase 7, visual check
 - [ ] Phase 8, packaging
@@ -104,10 +104,90 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   driven by `Settings.java_home`/`bdj_jar`. The main window hosts only the home
   page in its `QStackedWidget` for now, and `load_disc` before attach is a logged
   no-op, so Phase-4 playback is safe without a video surface.
+- Phase 5: `keymap.py` (`Action`, `resolve`, `menu_point`) and
+  `tests/test_keymap.py` (51 tests) were finished by an earlier session; the
+  video page, overlays, controls, popups, disc menu input, resume and error
+  screen landed in this phase.
+- Phase 5: `menu_point` lives in `keymap.py`, because section 8.6 groups it with
+  the keys. It is pure and returns `None` outside the picture.
+- Phase 5 plan, decided up front: `overlay.py` holds `OverlayWindow` (top-level,
+  `Tool | FramelessWindowHint | WindowDoesNotAcceptFocus`, translucent, never
+  activated); `controls.py` holds the seek bar, top bar and bottom bar;
+  `track_menu.py` holds the audio/subtitle/chapter/more popups plus their pure
+  label helpers; `surface.py` holds `VideoSurface` and `video_page.py` the
+  `VideoPage` view (auto-hide, overlay placement, error and notice screens).
+  The video page stays a view: it renders player state and emits intents, and
+  `MainWindow` maps them to player calls, exactly like the home page.
+- Phase 5: `video_page.py` runs to about 580 lines and `track_menu.py` to about
+  440, past the 350 guideline. `VideoPage` is one cohesive view — signals,
+  state setters, the key map, popup handling, auto-hide and overlay placement
+  are one interactive unit, and splitting it would scatter the wiring, like
+  `player/mpv_player.py` in Phase 3. `VideoSurface` was split out into
+  `surface.py` because it is a separate native-window widget. `track_menu.py`
+  keeps its pure label helpers next to the popup widgets that render them,
+  since both work on the same track-entry shape.
+- Phase 5 decisions: going to the home page during playback saves the position
+  and stops the player, so the home page then offers "Resume at ..."; `ended`
+  goes home (a title past 95 percent deletes its resume entry). "All titles" in
+  the More popup goes to the home page. "Playback info" and "Settings" emit
+  signals that stay unconnected until Phase 6, like the Phase 4 settings icon.
+  The disc-menu cursor is never auto-hidden while a menu is active, because the
+  user needs it to click menu buttons. The subtitle popup slider spans 50 to
+  1000 nits per section 8.5; a stored value outside that range is clamped for
+  display. Track rows show channels only when the mpv track entry carries them;
+  missing parts are left out, like the home page fact line.
+- Phase 5: `VideoSurface` owns the double-click delay timer (the interval comes
+  from `QApplication.doubleClickInterval()`); a single click emits `clicked`
+  only after that delay, so a double-click can go fullscreen without also
+  pausing. A `MouseButtonDblClick` press must not re-arm the timer — Qt on the
+  offscreen platform delivers the double-click as one such event and routes it
+  to both `mouseDoubleClickEvent` and `mousePressEvent`.
+- Phase 5: `VideoSurface` uses `WA_NativeWindow` plus
+  `WA_DontCreateNativeAncestors` so its `winId()` is a stable handle; the
+  player is attached once on first playback and the surface is never
+  reparented. While a disc menu is active the surface forwards moves and
+  clicks to `MainWindow`, which normalises them with `keymap.menu_point` and
+  `player.video_rect()` into 0..1 picture coordinates for
+  `menu_command("mouse-move"/"mouse-click")`; clicks on letterbox bars are
+  dropped.
+- Phase 5: overlay placement compares against the surface's real global
+  position, and overlays hide whenever the video page is not visible (window
+  minimised, stacked away), because a top-level overlay under a hidden window
+  would otherwise stay on screen. `MainWindow` re-syncs on move, resize,
+  window-state change and primary-screen change; this Qt build exposes no
+  per-window `screenChanged`, and moving between screens fires move events.
+- Phase 5: the seek bar sends at most one drag seek per 150 ms and always the
+  final one on release, but a release at the same position the press already
+  sent sends nothing, so a plain click jumps exactly once.
+- Phase 5: resume saving is gated by `Settings.resume_enabled` in three
+  places — the home page's resume label, `_on_play`'s resume lookup and
+  `_save_progress` — so disabling resume really starts from the beginning.
+  Going home refreshes the home page's resume button from the store, which
+  also clears it when a near-end save deleted the entry.
+- Phase 5: the BD-J notice is driven by `VideoPage.feed_log`: warn/error lines
+  accumulate in a 50-line deque and `errors.explain` is re-run on each; the
+  notice shows once per playback session. Buffering reuses the message panel
+  but never replaces an open error screen.
+- Phase 5: `tests/test_icons.py` now checks the 17-icon set (the two home
+  icons plus the 15 control icons); this is the accompanying feature update
+  for the new icons, not a weakening.
+- Phase 5: test hygiene — `tests/test_main_window.py` and
+  `tests/test_mpv_player.py` now point `WINDOWSBLURAY_DATA_DIR` at the temp
+  folder for every test (autouse fixtures). Before this, `closeEvent`'s
+  settings save and `MpvPlayer`'s log-file option created the real
+  `~/.local/share/WindowsBluRay` folder during test runs.
 
 ## Known issues
 
-(none yet)
+- The exact shape of mpv's track-list entries is unconfirmed: whether they
+  carry `channels` and a `selected` flag. `track_menu.py` and `VideoPage`
+  read them defensively — unknown parts are left out of a row, and the
+  current track falls back to the last user choice when no entry is marked
+  selected. Needs a check against real playback (Phase 7).
+- The full test suite prints `QObject::killTimer: Timers cannot be stopped
+  from another thread` warnings. They come from the real `DriveMonitor`
+  thread torn down in `tests/test_startup.py`, predate Phase 5, and are
+  harmless noise; the tests all pass.
 
 ## Needs Windows check
 
@@ -135,3 +215,17 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   `winapi.optical_drives` and the `X:\BDMV\index.bdmv` presence check.
 - `--demo` and the full UI on real Windows hardware; the Linux dev machine only
   exercises the offscreen platform and the FakePlayer path.
+- Overlay behaviour on real Windows: `Tool | FramelessWindowHint |
+  WindowDoesNotAcceptFocus` windows that float over the mpv surface without
+  stealing focus or appearing in the taskbar, translucent backgrounds, and
+  correct placement when the window is moved, resized or minimised.
+- The mpv surface as a native Qt child window: that it paints black before
+  the first frame, that Qt still delivers mouse events to it (mpv disables
+  input on its embedded window), and that `discnav mouse-move`/`mouse-click`
+  coordinates land on the right menu buttons.
+- The double-click interval on Windows: single-click pause must not fire on
+  the first click of a double-click that goes fullscreen.
+- The real mpv track-list entries (`tracks` property): channel counts and
+  which entry is selected, which the row labels and "next track" keys rely on.
+- HDR subtitle brightness: the 50..1000 nits slider driving
+  `sub-hdr-peak`/`image-subs-hdr-peak` on a real HDR display.

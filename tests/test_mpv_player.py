@@ -19,10 +19,19 @@ from windowsbluray.player.mpv_player import MpvPlayer, parse_duration, parse_edi
 from windowsbluray.settings import Settings
 
 
-@pytest.fixture
-def player(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MpvPlayer:
-    """A MpvPlayer wired to the stub, with the data dir kept in the temp folder."""
+@pytest.fixture(autouse=True)
+def hermetic_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the mpv log file inside the temp folder for every test.
+
+    ``MpvPlayer`` builds its options with ``paths.app_log()``, which creates
+    the real per-user data folder unless the override is set.
+    """
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+
+
+@pytest.fixture
+def player(monkeypatch: pytest.MonkeyPatch) -> MpvPlayer:
+    """A MpvPlayer wired to the stub; the data dir is hermetic via autouse."""
     monkeypatch.setattr(runtime, "prepare", lambda settings: None)
     mpv_stub.install(monkeypatch)
     p = MpvPlayer(Settings())

@@ -9,7 +9,26 @@ from windowsbluray.ui import icons
 
 
 def test_known_icons() -> None:
-    assert set(icons.ICONS) == {"disc", "settings"}
+    # The home screen icons plus the playback controls added in Phase 5.
+    assert set(icons.ICONS) == {
+        "disc",
+        "settings",
+        "back",
+        "prev",
+        "rewind10",
+        "play",
+        "pause",
+        "forward10",
+        "next",
+        "volume",
+        "volume-off",
+        "audio",
+        "subtitles",
+        "chapters",
+        "more",
+        "fullscreen",
+        "check",
+    }
 
 
 def test_icons_are_single_colour_svgs() -> None:

@@ -1,18 +1,21 @@
 """The main window (PLAN.md sections 8.2 and 9).
 
-Owns the home page (and, from Phase 5, the video page) in a stacked widget,
-the drive monitor and the player. It colours the native title bar, remembers
-the window geometry, accepts a dropped folder or ISO and a command-line path,
-and turns the home page's intent signals into player calls.
+Owns the home page and the video page in a stacked widget, the drive monitor
+and the player. It colours the native title bar, remembers the window
+geometry, accepts a dropped folder or ISO and a command-line path, maps the
+home page's and the video page's intent signals to player calls, resolves
+keys through ``keymap`` on the video page, and saves the playback position
+every five seconds and on pause, stop and close.
 """
 
 from __future__ import annotations
 
 import logging
 
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QStackedWidget
+from PySide6.QtCore import QEvent, QPoint, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget
 
-from windowsbluray import winapi
+from windowsbluray import keymap, winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, Title
 from windowsbluray.player.base import PlayerBase
@@ -21,6 +24,7 @@ from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.home_page import HomePage
+from windowsbluray.ui.video_page import VideoPage
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +32,7 @@ DEFAULT_WIDTH = 1180
 DEFAULT_HEIGHT = 720
 MIN_WIDTH = 800
 MIN_HEIGHT = 500
+RESUME_SAVE_INTERVAL_MS = 5000  # progress is saved every five seconds
 
 
 def _same_root(left: str, right: str) -> bool:
@@ -35,7 +40,7 @@ def _same_root(left: str, right: str) -> bool:
 
 
 class MainWindow(QMainWindow):
-    """The application window: home page now, video page from Phase 5."""
+    """The application window: the home page and the playback screen."""
 
     def __init__(
         self,
@@ -53,6 +58,10 @@ class MainWindow(QMainWindow):
         self._monitor = monitor if monitor is not None else DriveMonitor(self)
         self._initial_path = initial_path
         self._disc: DiscInfo | None = None
+        self._player_attached = False
+        self._resume_timer = QTimer(self)
+        self._resume_timer.setInterval(RESUME_SAVE_INTERVAL_MS)
+        self._resume_timer.timeout.connect(self._save_progress)
         self._build_ui()
         self._connect()
         self._restore_geometry()
@@ -66,7 +75,16 @@ class MainWindow(QMainWindow):
         # The home page needs to know whether BD-J is configured (section 8.4).
         self._home.bdj_ready = bool(self._settings.java_home and self._settings.bdj_jar)
         self._stack.addWidget(self._home)
+        self._video = VideoPage(self._settings)
+        self._stack.addWidget(self._video)
         self.setCentralWidget(self._stack)
+        # Overlays are global, so they must follow the window. Moving between
+        # screens fires move events; this Qt build has no per-window
+        # screenChanged signal, so the primary screen changing is the extra
+        # hook, and moveEvent/resizeEvent cover the rest.
+        app = QApplication.instance()
+        if app is not None:
+            app.primaryScreenChanged.connect(lambda _screen: self._video.sync_overlays())
 
     def _connect(self) -> None:
         self._home.open_folder_requested.connect(self._on_open_folder)
@@ -80,6 +98,49 @@ class MainWindow(QMainWindow):
         self._monitor.disc_removed.connect(self._on_disc_removed)
         self._monitor.disc_ready.connect(self._on_disc_ready)
         self._monitor.scan_failed.connect(self._on_scan_failed)
+        self._connect_video()
+        self._connect_player()
+
+    def _connect_video(self) -> None:
+        video = self._video
+        video.back_requested.connect(self._go_home)
+        video.go_home_requested.connect(self._go_home)
+        video.play_pause_requested.connect(self._player.toggle_pause)
+        video.seek_requested.connect(self._player.seek_to)
+        video.back_10_requested.connect(lambda: self._player.seek_by(-10))
+        video.forward_10_requested.connect(lambda: self._player.seek_by(10))
+        video.prev_chapter_requested.connect(lambda: self._player.chapter_step(-1))
+        video.next_chapter_requested.connect(lambda: self._player.chapter_step(1))
+        video.volume_selected.connect(self._player.set_volume)
+        video.mute_requested.connect(self._on_mute_requested)
+        video.audio_selected.connect(self._player.set_audio)
+        video.subtitle_selected.connect(self._player.set_subtitle)
+        video.subtitle_brightness_selected.connect(self._player.set_subtitle_brightness)
+        video.deinterlace_selected.connect(self._on_deinterlace_selected)
+        video.quality_selected.connect(self._on_quality_selected)
+        video.fullscreen_requested.connect(self._toggle_fullscreen)
+        video.menu_requested.connect(self._on_disc_menu_during_play)
+        video.titles_requested.connect(self._go_home)
+        video.menu_command_requested.connect(self._player.menu_command)
+        video.menu_pointer_requested.connect(self._on_menu_pointer)
+        video.error_closed.connect(self._go_home)
+        # "Playback info" and "Settings" stay unconnected until the Phase 6
+        # stats panel and settings dialog, like the Phase 4 settings icon.
+
+    def _connect_player(self) -> None:
+        video = self._video
+        self._player.position_changed.connect(video.set_position)
+        self._player.duration_changed.connect(video.set_duration)
+        self._player.paused_changed.connect(self._on_paused_changed)
+        self._player.tracks_changed.connect(video.set_tracks)
+        self._player.chapters_changed.connect(video.set_chapters)
+        self._player.menu_active_changed.connect(video.set_menu_active)
+        self._player.buffering_changed.connect(video.set_buffering)
+        self._player.volume_changed.connect(video.set_volume)
+        self._player.muted_changed.connect(video.set_muted)
+        self._player.log_line.connect(video.feed_log)
+        self._player.ended.connect(self._on_ended)
+        self._player.failed.connect(video.show_error)
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -91,6 +152,7 @@ class MainWindow(QMainWindow):
             self.scan(self._initial_path)
 
     def shutdown(self) -> None:
+        self._resume_timer.stop()
         self._monitor.stop()
         self._player.stop()
         self._player.shutdown()
@@ -117,6 +179,8 @@ class MainWindow(QMainWindow):
         save_settings(self._settings)
 
     def closeEvent(self, event) -> None:
+        self._save_progress()  # closing while playing saves the position
+        self._resume_timer.stop()
         self._save_geometry()
         self.shutdown()
         super().closeEvent(event)
@@ -132,7 +196,7 @@ class MainWindow(QMainWindow):
         self._home.set_scanning(False)
         self._disc = info
         self._home.set_disc(info)
-        entry = self._resume.get(info.disc_id)
+        entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
         self._home.set_resume(entry.position if entry is not None else None)
 
     def _on_disc_ready(self, info: DiscInfo) -> None:
@@ -171,13 +235,136 @@ class MainWindow(QMainWindow):
         info = self._disc
         if info is None:
             return
+        self._show_video()
+        if not self._player_attached:
+            # The player is created once, on first playback, with the surface's
+            # window handle, and is never reparented afterwards (section 8.3).
+            self._player.attach(self._video.surface.winId())
+            self._player_attached = True
         self._player.load_disc(info.device, target, start)
+        self._monitor.set_playing(True)
+        self._resume_timer.start()
+
+    def _show_video(self) -> None:
+        assert self._disc is not None
+        self._stack.setCurrentWidget(self._video)
+        self._video.start_playback(self._disc.name)
+        self._video.set_passthrough(self._settings.passthrough)
+        self._video.sync_overlays()
+
+    def _go_home(self) -> None:
+        """Leave the playback screen: save the position, stop and show home."""
+        if self._stack.currentWidget() is not self._video:
+            return
+        self._save_progress()
+        self._resume_timer.stop()
+        self._player.stop()
+        self._monitor.set_playing(False)
+        self._video.stop_playback()
+        self._stack.setCurrentWidget(self._home)
+        self._refresh_home_resume()
+
+    def _refresh_home_resume(self) -> None:
+        """Show the saved position on the home page, if there is one."""
+        if self._disc is None or not self._settings.resume_enabled:
+            self._home.set_resume(None)
+            return
+        entry = self._resume.get(self._disc.disc_id)
+        self._home.set_resume(entry.position if entry is not None else None)
+
+    def _on_disc_menu_during_play(self) -> None:
+        """Disc menu during playback saves the position, then loads bd://menu."""
+        self._save_progress()
+        self._play("menu", 0.0)
+
+    def _on_ended(self) -> None:
+        """The disc reached its last frame: go home; past 95 percent the
+        resume entry deletes itself."""
+        self._go_home()
+
+    def _on_paused_changed(self, paused: bool) -> None:
+        self._video.set_paused(paused)
+        if paused:
+            self._save_progress()  # progress is saved on pause (section 7.4)
+
+    def _on_mute_requested(self) -> None:
+        self._player.set_muted(not self._player.snapshot().get("muted", False))
+
+    def _on_deinterlace_selected(self, mode: str) -> None:
+        self._settings.deinterlace = mode
+        self._player.set_deinterlace(mode)
+
+    def _on_quality_selected(self, preset: str) -> None:
+        self._settings.quality = preset
+        self._player.apply_quality(preset)
+
+    def _on_menu_pointer(self, pos: QPoint, is_click: bool) -> None:
+        """Forward a pointer event to the disc menu (section 3, fact 6).
+
+        mpv disables input on its embedded window, so Qt forwards the events
+        with ``discnav mouse-move`` and ``discnav mouse-click``. Coordinates
+        run from 0 to 1 across the video picture, excluding black bars.
+        """
+        point = keymap.menu_point(
+            (pos.x(), pos.y()), self.devicePixelRatioF(), self._player.video_rect()
+        )
+        if point is None:
+            return
+        action = "mouse-click" if is_click else "mouse-move"
+        self._player.menu_command(action, point[0], point[1])
+
+    def _toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+        self._video.sync_overlays()
+
+    def _save_progress(self) -> None:
+        """Store the playback position so the disc can be resumed (section 7.4)."""
+        if not self._settings.resume_enabled or self._disc is None:
+            return
+        state = self._player.snapshot()
+        self._resume.record(
+            self._disc.disc_id,
+            state.get("playlist"),
+            float(state.get("position") or 0.0),
+            float(state.get("duration") or 0.0),
+            self._disc.name,
+            menu_active=bool(state.get("menu_active")),
+        )
+
+    # --- keys and window events ---------------------------------------------
+
+    def keyPressEvent(self, event) -> None:
+        if self._stack.currentWidget() is self._video:
+            action = keymap.resolve(
+                event.key(), event.modifiers(), self._video.menu_active, self.isFullScreen()
+            )
+            if action is not None:
+                event.accept()
+                self._video.perform(action)
+                return
+        super().keyPressEvent(event)
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self._video.sync_overlays()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._video.sync_overlays()
+
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._video.sync_overlays()
+        super().changeEvent(event)
 
     def _on_play(self) -> None:
         info = self._disc
         if info is None:
             return
-        resumed = self._resume.resume(info.disc_id)
+        resumed = self._resume.resume(info.disc_id) if self._settings.resume_enabled else None
         if resumed is not None:
             target, start = resumed
         else:
