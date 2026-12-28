@@ -1,0 +1,194 @@
+"""Tests for the Phase 8 packaging artefacts (PLAN.md section 11).
+
+The spec, the CI workflow and the docs cannot be executed here, but their
+plan-mandated invariants can: the spec must stay one-folder, windowed and
+UPX-free and must never exclude a Qt module the app imports; the CI workflow
+must keep the pinned action versions, the read-only default permission and
+the release job's write access; the README must carry the honest limits and
+the trademark notice; and the Windows testing checklist must cover every
+scenario section 12 lists.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+_REPO = Path(__file__).resolve().parents[1]
+
+# The four Qt modules the app imports (grep src for "from PySide6").
+USED_QT_MODULES = frozenset(
+    {"PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets", "PySide6.QtSvg"}
+)
+
+
+def _spec_text() -> str:
+    return (_REPO / "WindowsBluRay.spec").read_text(encoding="utf-8")
+
+
+def _ci_text() -> str:
+    return (_REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------------- spec
+
+
+def _qt_excludes() -> list[str]:
+    """The QT_EXCLUDES list literal from the spec, parsed without executing it."""
+    tree = ast.parse(_spec_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "QT_EXCLUDES" for target in node.targets
+        ):
+            values = node.value
+            assert isinstance(values, ast.List)
+            return [element.value for element in values.elts]
+    raise AssertionError("QT_EXCLUDES not found in the spec")
+
+
+def test_the_spec_is_one_folder_windowed_and_upx_free() -> None:
+    text = _spec_text()
+    assert "exclude_binaries=True" in text  # one-folder: COLLECT gathers binaries
+    assert "console=False" in text  # windowed: no console window
+    assert "upx=False" in text  # the plan forbids UPX
+    assert "COLLECT(" in text
+
+
+def test_the_spec_never_excludes_a_used_qt_module() -> None:
+    excludes = _qt_excludes()
+    assert excludes, "the plan asks for the unused Qt modules to be excluded"
+    assert USED_QT_MODULES.isdisjoint(excludes)
+    assert all(name.startswith("PySide6.") for name in excludes)
+
+
+def test_the_spec_builds_the_package_entry_point() -> None:
+    text = _spec_text()
+    assert "windowsbluray" in text and "__main__.py" in text
+    assert (_REPO / "src" / "windowsbluray" / "__main__.py").is_file()
+
+
+def test_the_spec_documents_the_beside_the_exe_layout() -> None:
+    # PyInstaller cannot put files beside the exe from the spec; the header
+    # must say so and point at the copy step in the CI build job.
+    text = _spec_text()
+    assert "libmpv-2.dll" in text and "_internal" in text
+    assert "ci.yml" in text
+
+
+# --------------------------------------------------------------------------- CI
+
+
+def test_ci_uses_the_pinned_action_versions() -> None:
+    text = _ci_text()
+    for action in (
+        "actions/checkout@v7",
+        "actions/setup-python@v7",
+        "actions/upload-artifact@v7",
+        "softprops/action-gh-release@v3",
+    ):
+        assert action in text, action
+
+
+def test_ci_permissions_default_to_read_and_release_writes() -> None:
+    text = _ci_text()
+    assert "contents: read" in text
+    assert "contents: write" in text
+    # The write permission belongs to the release job alone.
+    assert text.count("contents: write") == 1
+
+
+def test_ci_test_job_matches_the_plan() -> None:
+    text = _ci_text()
+    assert "ubuntu-latest" in text and "windows-latest" in text
+    assert 'python-version: "3.13"' in text
+    assert "libgl1 libegl1" in text  # the Ubuntu GL libraries
+    assert "python tools/check.py" in text
+
+
+def test_ci_build_job_runs_the_built_exe_self_test() -> None:
+    text = _ci_text()
+    assert "needs: test" in text  # the build runs after the tests
+    assert "python tools/fetch_libmpv.py" in text
+    assert "WindowsBluRay.spec" in text
+    assert "Start-Process" in text and "-Wait -PassThru" in text
+    assert "--self-test" in text
+    # The four files that must sit beside the exe are copied after COLLECT.
+    assert "Copy-Item vendor\\libmpv-2.dll" in text
+    assert "LICENSE, THIRD_PARTY.md, README.md" in text
+
+
+def test_ci_release_job_is_tag_gated() -> None:
+    text = _ci_text()
+    assert "startsWith(github.ref, 'refs/tags/v')" in text
+    assert "sha256sum" in text  # the release carries the zip and its hash
+
+
+# ------------------------------------------------------------------------ docs
+
+
+def test_readme_carries_the_honest_limits_and_the_trademark() -> None:
+    text = (_REPO / "README.md").read_text(encoding="utf-8")
+    for heading in (
+        "## Screenshot",
+        "## Download and run",
+        "## What works",
+        "## Keyboard",
+        "## Encrypted discs",
+        "## Limits",
+        "## Running from source",
+        "## License",
+    ):
+        assert heading in text, heading
+    assert "not yet been tested with a wide range of discs" in text
+    assert '"Blu-ray" is a trademark of the Blu-ray Disc Association' in text
+    assert "not affiliated with it" in text
+    assert "GPL-3.0-or-later" in text
+
+
+def test_third_party_lists_every_component_and_the_pinned_build() -> None:
+    text = (_REPO / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    for component in (
+        "mpv",
+        "FFmpeg",
+        "libbluray",
+        "libplacebo",
+        "PySide6",
+        "python-mpv",
+        "Python",
+        "PyInstaller",
+    ):
+        assert component in text, component
+    # The exact release URL of the pinned GPL build, per section 11.
+    assert "mpv-dev-x86_64-20261210-git-afd386480c.7z" in text
+    assert "LGPL-3.0" in text  # Qt and PySide6
+
+
+def test_windows_testing_covers_every_plan_scenario() -> None:
+    text = (_REPO / "docs" / "WINDOWS_TESTING.md").read_text(encoding="utf-8")
+    scenarios = (
+        "First start",
+        "Unencrypted folder",
+        "## ISO",
+        "Drive insert and eject",
+        "Encrypted disc without libraries",
+        "User-installed libraries found",
+        "HDMV menu",
+        "BD-J disc fallback",
+        "Resume after restart",
+        "1080i content",
+        "Windows HDR on and off",
+        "Dolby Vision on SDR",
+        "Subtitle brightness",
+        "Passthrough to a receiver",
+        "each of two monitors",
+        "Snapping",
+        "Overlays follow the window",
+        "Battery and power switching",
+        "Sleep and wake",
+        "Ejecting during playback",
+    )
+    for scenario in scenarios:
+        assert scenario in text, scenario
+    assert "125" in text and "150" in text  # the three scalings
+    assert "Win+Alt+B" in text and "HDR brightness" in text
+    assert text.count("- [ ]") >= 20  # checkboxes with expected results

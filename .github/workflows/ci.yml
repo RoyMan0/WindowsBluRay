@@ -1,0 +1,99 @@
+# CI for WindowsBluRay (PLAN.md section 11).
+#
+# test:   the whole check suite on Ubuntu and Windows with Python 3.13.
+# build:  on Windows, fetch libmpv, build the one-folder bundle, run the
+#         built exe's --self-test against the real libmpv, upload the folder.
+# release: for v* tags only, attach the zip and its SHA-256 to the release.
+
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Install the Linux GL libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1 libegl1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Run every check
+        run: python tools/check.py
+
+  build:
+    name: build (Windows)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Fetch libmpv
+        run: python tools/fetch_libmpv.py
+      - name: Build the one-folder bundle
+        run: python -m PyInstaller WindowsBluRay.spec
+      - name: Place the runtime files beside the exe
+        # PyInstaller puts everything under _internal; the app needs libmpv
+        # beside the exe (see the comment in WindowsBluRay.spec).
+        run: |
+          Copy-Item vendor\libmpv-2.dll dist\WindowsBluRay\
+          Copy-Item LICENSE, THIRD_PARTY.md, README.md dist\WindowsBluRay\
+          Get-ChildItem dist\WindowsBluRay | Select-Object -ExpandProperty Name
+      - name: Run the built exe self-test
+        run: |
+          $report = Join-Path $PWD "selftest-report.txt"
+          $proc = Start-Process -FilePath "dist\WindowsBluRay\WindowsBluRay.exe" -ArgumentList "--self-test", $report -Wait -PassThru
+          if (Test-Path $report) { Get-Content $report } else { Write-Host "the self-test wrote no report" }
+          if ($proc.ExitCode -ne 0) {
+            Write-Host "the self-test failed with exit code $($proc.ExitCode)"
+            exit $proc.ExitCode
+          }
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: WindowsBluRay
+          path: dist/WindowsBluRay
+          if-no-files-found: error
+
+  release:
+    name: release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download the built bundle
+        uses: actions/download-artifact@v7
+        with:
+          name: WindowsBluRay
+          path: dist
+      - name: Zip the bundle and hash it
+        working-directory: dist
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          zip -r "WindowsBluRay-${version}-win64.zip" WindowsBluRay
+          sha256sum "WindowsBluRay-${version}-win64.zip" > "WindowsBluRay-${version}-win64.zip.sha256"
+      - name: Attach the zip and its SHA-256 to the release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist/WindowsBluRay-*-win64.zip
+            dist/WindowsBluRay-*-win64.zip.sha256

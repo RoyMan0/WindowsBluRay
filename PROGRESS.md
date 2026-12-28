@@ -13,7 +13,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 5, playback screen
 - [x] Phase 6, info and settings
 - [x] Phase 7, visual check
-- [ ] Phase 8, packaging
+- [x] Phase 8, packaging
 - [ ] Phase 9, final review
 
 ## Decisions
@@ -257,6 +257,45 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   and fullscreen adds no distinct UI element (the frameless window is a
   Windows look). The HDR hint reuses the message overlay, so the BD-J notice
   state covers that rendering too.
+- Phase 8 plan, decided up front: `tools/fetch_libmpv.py` is standard-library
+  only with pure, injectable pieces — asset selection, digest validation,
+  SHA-256 verification, the 7z command and the download — so its tests run
+  with no network and no 7-Zip. `--latest` queries the GitHub releases API,
+  picks the newest `mpv-dev-x86_64-<date>-...` asset (rejecting `v3`,
+  `aarch64` and `i686` names), validates the API's `sha256:` digest and
+  prints the new URL and hash for the pin. PyInstaller 6 places everything a
+  COLLECT receives under `_internal` and offers no spec-level way to put files
+  beside the exe, so the section 11 layout requirement (libmpv-2.dll,
+  LICENSE, THIRD_PARTY.md and README.md beside `WindowsBluRay.exe`) is
+  enforced by the CI build job copying those four files after COLLECT; the
+  spec's header comment points there, and the built exe's `--self-test`
+  fails the job if the libmpv copy is missing. `pyinstaller==6.22.3` is
+  pinned in `requirements-dev.txt` so CI installs it with everything else.
+  The README never names the repository owner (AGENTS.md bans usernames in
+  files); the third-party release URL appears only where section 11 mandates
+  it, in `THIRD_PARTY.md`.
+- Phase 8: `--latest` validates the API's `sha256:` digest (prefix, length,
+  hex) and prints the URL and hash — it does not re-download the archive,
+  since its purpose is to hand the developer the new pin. `fetch_pinned`
+  downloads to a temp file, verifies, extracts with `7z x -y -o<vendor>
+  <archive> libmpv-2.dll`, and deletes the archive; a checksum mismatch
+  returns 1 before anything is extracted.
+- Phase 8: `tests/test_packaging.py` locks the section 11 invariants that
+  cannot be executed here: the spec stays one-folder/windowed/UPX-free and
+  its AST-parsed `QT_EXCLUDES` never touches the four Qt modules the app
+  imports (QtCore, QtGui, QtWidgets, QtSvg); the CI file keeps the pinned
+  action versions, `contents: read` by default with exactly one
+  `contents: write` (the release job), the Ubuntu GL libraries, the
+  `Start-Process -Wait -PassThru` self-test of the built exe and the
+  beside-the-exe copy step; the README keeps the honest limits, the
+  trademark notice and the required sections; `THIRD_PARTY.md` lists every
+  component plus the pinned release URL; and the Windows checklist covers
+  all twenty scenarios with at least twenty checkboxes.
+- Phase 8: the fetch script is also verified standard-library-only by
+  walking its imports against `sys.stdlib_module_names` (PLAN.md section 11).
+- Phase 8: ruff does not lint or format `.spec` files on a directory walk
+  (checked empirically), so `WindowsBluRay.spec` needs no lint exclusion,
+  unlike `PLAN.md`.
 
 ## Known issues
 
@@ -274,6 +313,11 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   defensively; without it, Dolby Vision content is classified by gamma like
   any other HDR. Needs a check against a real DV disc; see "Needs Windows
   check".
+- The license labels in `THIRD_PARTY.md` (python-mpv MIT, PyInstaller
+  GPL-2.0, libplacebo LGPL-2.1-or-later, FFmpeg LGPL-2.1-or-later) come
+  from memory and could not be checked against each project's own LICENSE
+  file, because this machine has no internet access. The file says so at the
+  top; verify each label before the repository goes public.
 
 ## Needs Windows check
 
@@ -333,3 +377,19 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   at 100, 125 and 150 percent scaling: this session had no image viewing
   capability, so clipping, overlap, alignment and contrast were checked
   geometrically, not visually.
+- The PyInstaller build itself (`WindowsBluRay.spec` on pyinstaller==6.22.3,
+  Windows): that the Analysis collects the app and the lazy `mpv` import,
+  that the Qt excludes break nothing in the frozen app, that the frozen UI
+  renders (icons via QtSvg, overlays, dark title bar), and that the built
+  exe finds `libmpv-2.dll` beside it. Needs the CI `build` job or a manual
+  Windows build; see `docs/WINDOWS_TESTING.md`.
+- The built exe's `--self-test` against the real libmpv on the CI runner
+  (the Linux dev machine has no libmpv at all), including that the windowed
+  exe exits cleanly with the report file written.
+- `tools/fetch_libmpv.py` against the real GitHub: the download, the SHA-256
+  check and the `7z` extraction are tested with fakes only; the real run
+  needs network access and 7-Zip.
+- The whole CI pipeline on a real push and on a `v*` tag: the v7 action
+  versions, the test matrix on both runners, the artifact upload/download
+  and the release attachment with its SHA-256. Nothing in this repository
+  has run on GitHub Actions yet.

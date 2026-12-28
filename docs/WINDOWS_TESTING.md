@@ -1,0 +1,195 @@
+# Windows testing checklist
+
+Manual tests for a real Windows 11 PC. The Linux development machine cannot
+run the real player, so every item here needs a human with a disc, an optical
+drive and — for some items — an HDR display, a receiver or two monitors.
+
+Work through the list in order. Tick a box when the expected result happens;
+if it does not, note what happened instead (window, disc, drive, Windows
+build, display scaling) and report it. Items that need hardware you do not
+have should be marked "not testable" rather than left blank.
+
+Environment worth recording at the top: Windows 11 build, display scaling
+percent, optical drive model, and which discs you used.
+
+## First start
+
+- [ ] On a machine that never ran the app (no `%LOCALAPPDATA%\WindowsBluRay`),
+      start `WindowsBluRay.exe`.
+      **Expected:** the home screen appears with the disc icon, "Insert a
+      Blu-ray disc", and the "Open folder" and "Open ISO" buttons; a settings
+      icon sits at the top right; the title bar is dark and matches the
+      window; the window opens at 1180 x 720. A `WindowsBluRay` folder with
+      `settings.json` and `logs\` is created under `%LOCALAPPDATA%`. No crash,
+      no dialog.
+
+## Unencrypted folder
+
+- [ ] Open (or drop) a folder that contains a `BDMV` directory and no `AACS`
+      directory.
+      **Expected:** "Reading disc..." shows briefly, then the home screen shows
+      the disc name, one fact line (for example `4K UHD · HDR10 · 2 h 14
+      min`, leaving out anything unknown), "Play movie", "Disc menu" (hidden
+      when the disc has no menu) and "All titles". Playback starts without an
+      error.
+
+## ISO
+
+- [ ] Open an `.iso` file.
+      **Expected:** the home screen shows the disc from the ISO file. The
+      title list arrives only after loading — "All titles" fills in once
+      playback starts. Playback works; no error screen.
+
+## Drive insert and eject
+
+- [ ] With the app running and idle, insert a disc, wait, then eject it.
+      **Expected:** within about two seconds the home screen shows the disc,
+      named after the disc's volume label; ejecting returns to "Insert a
+      Blu-ray disc". No crash, no Windows disk-error dialogs.
+
+## Encrypted disc without libraries
+
+- [ ] Insert a commercial (encrypted) disc while no AACS or BD+ library is
+      installed, and press "Play movie".
+      **Expected:** playback fails with a friendly error screen — for example
+      "This disc is encrypted" with "Playing it needs an AACS library, which
+      is not included. See Settings > Disc support." A "Copy details" button
+      is present. The app stays alive and you can return to the home page.
+
+## User-installed libraries found
+
+- [ ] Put your AACS library (and its key file) into the app folder or into
+      `%LOCALAPPDATA%\WindowsBluRay\libs`, then open Settings → Disc support.
+      **Expected:** one status row per component (libmpv, AACS library, BD+
+      library, key file, Java, BD-J jar) shows the installed ones as found,
+      with their paths. Playing the encrypted disc now gets past the "library
+      not included" error — either it plays, or the next honest error appears
+      (for example "No key for this disc"). The app never opens the key
+      file's contents.
+
+## HDMV menu, three scalings
+
+- [ ] Play a disc with an HDMV menu. Navigate with the arrow keys and Enter,
+      then with the mouse (hover and click), at 100 percent, then repeat at
+      125 and 150 percent display scaling (Settings → System → Display →
+      Scale).
+      **Expected:** menu buttons highlight and respond to both keyboard and
+      mouse at every scaling; clicks land on the button you aimed at (menu
+      coordinates are normalised across the picture, excluding black bars);
+      Esc or Backspace leaves the menu; the disc-menu cursor stays visible
+      while the menu is active; the bottom bar does not cover menu buttons
+      when the mouse moves.
+
+## BD-J disc fallback
+
+- [ ] Play a BD-J disc without Java and without the BD-J jar.
+      **Expected:** the main title plays instead, and the notice "This disc's
+      menu needs Java, so the main title is playing instead." appears once.
+      On the home page, "Disc menu" is disabled with "This disc's menu needs
+      Java. Use All titles instead."
+- [ ] With a Java runtime and the BD-J jar configured in Settings → Disc
+      support, play the same disc.
+      **Expected:** the BD-J menu runs instead of the fallback. (The jar is
+      not part of this app; you must supply it.)
+
+## Resume after restart
+
+- [ ] Play a title past the 10-minute mark and past the first 60 seconds,
+      note the position, close the app, start it again.
+      **Expected:** the home page shows "Resume at H:MM:SS" with a secondary
+      "Start over" button; resuming starts about 5 seconds before the saved
+      position.
+- [ ] Turn off "remember position" in Settings → Playback and repeat.
+      **Expected:** no resume button; playback starts from the beginning.
+
+## 1080i content
+
+- [ ] Play a disc (or title) with 1080i content.
+      **Expected:** deinterlacing is applied automatically — mpv picks a
+      filter that works with the active decoder; no combing on motion. The
+      More popup's "Deinterlace" entry cycles Auto, On and Off, and the
+      picture changes accordingly.
+
+## HDR movie, Windows HDR on and off
+
+- [ ] Play an HDR10 disc with Windows HDR off (check with Win+Alt+B), then
+      with Windows HDR on.
+      **Expected:** with HDR off, the picture is tone-mapped and watchable,
+      and — the first time ever — the notice "This is an HDR movie. To see it
+      in HDR, turn on HDR in Windows (Win+Alt+B)." appears; it never appears
+      again. With HDR on, the output is HDR: the playback info panel (I key)
+      shows an HDR output. The app never turns the Windows HDR setting on by
+      itself.
+
+## Dolby Vision on SDR
+
+- [ ] Play a Dolby Vision disc with Windows HDR off.
+      **Expected:** the picture is tone-mapped and watchable; the playback
+      info panel classifies the output as SDR. If the disc exposes no Dolby
+      Vision profile, the source is classified like any other HDR — known
+      limitation, not a failure.
+
+## Subtitle brightness
+
+- [ ] On an HDR disc, open the subtitle popup and move the "HDR brightness"
+      slider (50 to 1000 nits).
+      **Expected:** image subtitles get brighter and dimmer live; the value is
+      stored and survives a restart.
+
+## Passthrough to a receiver
+
+- [ ] Connect an AV receiver, enable passthrough in Settings → Audio and
+      subtitles, and play a disc with TrueHD or DTS-HD MA.
+      **Expected:** the receiver lights up for the original bitstream. While
+      passthrough is on the volume slider is disabled and its tooltip explains
+      why; turning passthrough off returns volume control and decoded PCM.
+
+## Fullscreen on each of two monitors
+
+- [ ] With two monitors attached, go fullscreen (F or F11, or double-click)
+      with the window on each monitor in turn; leave with Esc.
+      **Expected:** fullscreen covers the monitor the window is on, with no
+      frame; the video keeps painting (it is black only before the first
+      frame); nothing is stuck on the other monitor.
+
+## Snapping
+
+- [ ] Snap the window with Win+Left / Win+Right, drag it between screen
+      edges, and resize it down to its minimum (800 x 500).
+      **Expected:** snapping works like any normal window (the title bar is
+      the Windows one); at the minimum size no control is clipped or
+      overlapping; the window's size and position are remembered across a
+      restart.
+
+## Overlays follow the window
+
+- [ ] During playback, move, resize, minimise and restore the window, and
+      drag it to the other monitor.
+      **Expected:** the top bar, bottom bar, popups and message panels stay
+      glued to the video; they hide while the window is minimised or the home
+      page is showing; they never appear in the taskbar and never steal focus
+      from the game or app you were using.
+
+## Battery and power switching
+
+- [ ] On a laptop, play with the "Auto" quality preset, unplug the power,
+      then plug it back in.
+      **Expected:** within about ten seconds of each change the quality
+      preset switches — Performance on battery, Quality on power — without
+      interrupting playback or a visible stutter beyond a normal preset
+      change.
+
+## Sleep and wake
+
+- [ ] Put the PC to sleep while the app is idle, wake it; then repeat with a
+      movie playing.
+      **Expected:** after waking, the window is intact and usable; playback
+      either continues or stops with a plain-language explanation — never a
+      crash dialog; the resume position survives.
+
+## Ejecting during playback
+
+- [ ] Eject the disc while a movie is playing.
+      **Expected:** the player reports the failure and a plain-language error
+      screen appears (or playback ends and the app returns to the home
+      page); no crash; re-inserting the disc and starting again works.
