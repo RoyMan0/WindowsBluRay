@@ -7,7 +7,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 - [x] Phase 0, setup
 - [x] Phase 1, disc parsing
-- [ ] Phase 2, support code
+- [x] Phase 2, support code
 - [ ] Phase 3, player
 - [ ] Phase 4, home screen
 - [ ] Phase 5, playback screen
@@ -41,6 +41,25 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   specifies naming for drives and folders.
 - The DRIVE branch of the scanner is tested on Linux with a folder literally
   named `E:`; a real optical drive needs a Windows check.
+- Phase 2: `paths.data_dir()` honours `WINDOWSBLURAY_DATA_DIR` first, so every
+  test points it at a temp folder and never touches the real `%LOCALAPPDATA%`.
+  `app_dir()` follows `sys.executable` when frozen, else the repo root.
+- Phase 2: `runtime.prepare()` sets `JAVA_HOME`/`LIBBLURAY_CP` before libmpv
+  loads, returns the libmpv path it found, and raises `RuntimeMissing` when
+  libmpv is absent. `import mpv` stays lazy (libmpv may be missing), so the
+  module imports cleanly on the Linux dev machine.
+- Phase 2: the user-library preload (`ctypes.WinDLL(..., winmode=0x1100)`) runs
+  only on Windows and needs Python 3.13+; a `TypeError` fallback covers older
+  interpreters. On non-Windows the step is skipped, so `runtime` imports anywhere.
+- Phase 2: `runtime.status()` reports each component (libmpv, AACS/BD+ library,
+  key file, Java, BD-J jar) without ever opening the key file's contents.
+- Phase 2: corrupt settings/resume files are renamed to `*.broken` and replaced
+  by defaults; both write atomically (temp file then `os.replace`). Unusable
+  values are replaced field by field, unknown keys are ignored.
+- Phase 2: `errors.explain()` matches case-insensitively over the joined log
+  lines, first rule wins; the BD-J notice is checked after all error rules; the
+  generic AACS rule shows the matching line as its detail; details are truncated.
+- Phase 2: `format_duration` prints `2 h` for an exact hour, not `2 h 0 min`.
 
 ## Known issues
 
@@ -51,3 +70,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - Real optical drive open, insert/eject and volume labels (`winapi.optical_drives`,
   `winapi.volume_label`).
 - Real-disc MPLS and index.bdmv files against the section 5 layout tables.
+- `runtime.prepare()` on a real Windows machine: libmpv discovery, the
+  `libaacs.dll`/`libbdplus.dll` preload, and `JAVA_HOME`/`LIBBLURAY_CP` being
+  picked up by libbluray. On the Linux dev machine only the fallback path runs.
+- The `winmode=0x1100` `ctypes.WinDLL` load flag on the target Python version.

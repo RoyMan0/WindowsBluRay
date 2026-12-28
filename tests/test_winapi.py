@@ -1,0 +1,39 @@
+"""Tests for winapi.py.
+
+On a non-Windows machine every call must return its fallback and do nothing,
+so the rest of the app runs on the Linux development machine. ``colorref`` is
+pure arithmetic and is tested everywhere.
+"""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from windowsbluray import winapi
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="tests the non-Windows fallbacks")
+def test_fallbacks_do_nothing() -> None:
+    assert winapi.optical_drives() == []
+    assert winapi.volume_label("E:" + "\\") == ""
+    assert winapi.on_battery() is False
+    winapi.suppress_disk_dialogs()  # must not raise
+    winapi.keep_awake(True)  # must not raise
+    winapi.keep_awake(False)  # must not raise
+    winapi.style_title_bar(0, (255, 0, 0))  # must not raise
+    winapi.style_title_bar(12345, (1, 2, 3))  # must not raise either
+
+
+def test_colorref_is_little_endian_rgb() -> None:
+    assert winapi.colorref((0x12, 0x34, 0x56)) == 0x563412
+    assert winapi.colorref((255, 255, 255)) == 0xFFFFFF
+    assert winapi.colorref((0, 0, 0)) == 0
+    # Values outside 0..255 are masked.
+    assert winapi.colorref((256, 1, 2)) == 0x020100
+
+
+def test_module_imports_everywhere() -> None:
+    # The point of the fallbacks: importing winapi never fails.
+    assert winapi._IS_WINDOWS is (sys.platform == "win32")
