@@ -1,0 +1,231 @@
+"""Phase 7 visual check (PLAN.md section 12).
+
+This model cannot view images, so the plan's fallback branch applies: every
+state from ``tools/screenshots.py`` is built at the 800 x 500 minimum window
+size with the real theme stylesheet, and checked for (1) overlapping siblings,
+(2) label text wider than its label, and (3) overlays falling outside the
+window. Layouts use logical pixels, identical at 100 and 125 percent scaling,
+so one geometry pass covers both. A final test renders the whole set through
+the tool itself, and checks that the capture composites the overlay windows
+over the video.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QPoint, QRect
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from pytestqt.qtbot import QtBot
+
+from windowsbluray import paths
+from windowsbluray.ui import theme
+
+_REPO = Path(__file__).resolve().parents[1]
+MIN_SIZE = (800, 500)  # the window minimum (section 8.2)
+
+
+def _load_tool():
+    spec = importlib.util.spec_from_file_location(
+        "screenshots_tool", _REPO / "tools" / "screenshots.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # the dataclass machinery looks the module up
+    spec.loader.exec_module(module)
+    return module
+
+
+screenshots = _load_tool()
+
+
+@pytest.fixture(autouse=True)
+def hermetic(tmp_path, monkeypatch):
+    """Keep settings, resume and status files inside the temp folder."""
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
+
+
+@pytest.fixture
+def themed(qapp):
+    """The real application stylesheet, restored afterwards."""
+    qapp.setStyleSheet(theme.stylesheet())
+    yield
+    qapp.setStyleSheet("")
+
+
+def _build_all(qtbot: QtBot) -> list[tuple[str, QWidget, list[QWidget]]]:
+    """Build every state and show it at the minimum window size."""
+    prepared: list[tuple[str, QWidget, list[QWidget]]] = []
+    for state in screenshots.build():
+        root, overlays = state.build(MIN_SIZE)
+        qtbot.addWidget(root)
+        QApplication.processEvents()
+        prepared.append((state.name, root, overlays))
+    return prepared
+
+
+# --- geometry ---------------------------------------------------------------
+
+
+def _layout_siblings(widget: QWidget) -> list[QWidget]:
+    """The visible widgets managed by ``widget``'s layout, nested layouts included.
+
+    Nested layouts are flattened, so the two rows of the bottom bar are
+    siblings of each other too. Widgets with no size (hidden or not laid out
+    yet) are left out.
+    """
+    layout = widget.layout()
+    if layout is None:
+        return []
+    siblings: list[QWidget] = []
+
+    def walk(nested) -> None:
+        for index in range(nested.count()):
+            item = nested.itemAt(index)
+            if item is None:
+                continue
+            if item.widget() is not None:
+                siblings.append(item.widget())
+            elif item.layout() is not None:
+                walk(item.layout())
+
+    walk(layout)
+    return [
+        sibling
+        for sibling in siblings
+        if sibling.isVisible() and sibling.width() > 0 and sibling.height() > 0
+    ]
+
+
+def _overlaps(left: QRect, right: QRect) -> bool:
+    """True when two rectangles share a positive area (touching edges do not)."""
+    width = min(left.right(), right.right()) - max(left.left(), right.left())
+    height = min(left.bottom(), right.bottom()) - max(left.top(), right.top())
+    return width > 0 and height > 0
+
+
+def test_no_overlapping_siblings(qtbot: QtBot, themed) -> None:
+    """No two visible siblings in one layout may share area (section 12)."""
+    problems: list[str] = []
+    for name, root, overlays in _build_all(qtbot):
+        for top in (root, *overlays):
+            for widget in (top, *top.findChildren(QWidget)):
+                if not widget.isVisible():
+                    continue
+                siblings = _layout_siblings(widget)
+                for index, left in enumerate(siblings):
+                    for right in siblings[index + 1 :]:
+                        if _overlaps(left.geometry(), right.geometry()):
+                            problems.append(
+                                f"{name}: {type(left).__name__} and "
+                                f"{type(right).__name__} overlap in {type(widget).__name__}"
+                            )
+    assert not problems, "\n".join(problems)
+
+
+def _too_wide(label: QLabel) -> bool:
+    """True when the label's text cannot fit its width.
+
+    A wrapping label only fails on a word longer than the label (Qt never
+    breaks words); a plain label fails on its widest line. Multi-line text
+    must be split, because ``horizontalAdvance`` does not handle newlines.
+    """
+    text = label.text()
+    if not text.strip():
+        return False
+    width = label.width()
+    if width <= 0:
+        return False
+    metrics = label.fontMetrics()
+    lines = text.split("\n")
+    if label.wordWrap():
+        words = [word for line in lines for word in line.split()]
+        return any(metrics.horizontalAdvance(word) > width for word in words)
+    return any(metrics.horizontalAdvance(line) > width for line in lines)
+
+
+def test_no_text_wider_than_its_label(qtbot: QtBot, themed) -> None:
+    """At the minimum window size no label may clip its text (section 12)."""
+    problems: list[str] = []
+    for name, root, overlays in _build_all(qtbot):
+        seen: set[int] = set()
+        for top in (root, *overlays):
+            for label in top.findChildren(QLabel):
+                if label.isVisible() and id(label) not in seen and _too_wide(label):
+                    seen.add(id(label))
+                    problems.append(
+                        f"{name}: {label.text()!r} is wider than its {label.width()}px label"
+                    )
+    assert not problems, "\n".join(problems)
+
+
+def test_overlays_stay_inside_the_window(qtbot: QtBot, themed) -> None:
+    """No overlay may hang outside the window, where it would be clipped."""
+    problems: list[str] = []
+    for name, root, overlays in _build_all(qtbot):
+        origin = root.mapToGlobal(QPoint(0, 0))
+        right = origin.x() + root.width()
+        bottom = origin.y() + root.height()
+        for overlay in overlays:
+            if not overlay.isVisible():
+                continue
+            position = overlay.mapToGlobal(QPoint(0, 0))
+            if (
+                position.x() < origin.x()
+                or position.y() < origin.y()
+                or position.x() + overlay.width() > right
+                or position.y() + overlay.height() > bottom
+            ):
+                problems.append(f"{name}: {type(overlay).__name__} is outside the window")
+    assert not problems, "\n".join(problems)
+
+
+# --- the tool itself ---------------------------------------------------------
+
+
+def test_long_popup_rows_wrap_instead_of_clipping(qtbot: QtBot, themed) -> None:
+    """A long chapter title must wrap inside the fixed-width popup.
+
+    A non-wrapping label's minimum width is its whole text, so a long row
+    would push its label outside the 320px popup and clip the text.
+    """
+    from windowsbluray.ui.track_menu import ChapterPopup
+
+    popup = ChapterPopup()
+    qtbot.addWidget(popup)
+    popup.set_chapters([7200.0], ["The long road home part two with a very long title"])
+    popup.show()
+    QApplication.processEvents()
+    assert popup.width() == 320  # the popup keeps its fixed width
+    for label in popup.findChildren(QLabel):
+        if label.text() and label.isVisible():
+            assert label.width() <= popup.width(), f"row label overflows: {label.text()!r}"
+            assert not _too_wide(label), f"row text clipped: {label.text()!r}"
+
+
+def test_the_tool_renders_every_state(qtbot: QtBot, tmp_path, themed) -> None:
+    count = screenshots.render_scale(1.0, tmp_path / "shots")
+    assert count == len(screenshots.build())
+    files = sorted((tmp_path / "shots" / "100").glob("*.png"))
+    assert len(files) == count
+    for path in files:
+        image = QImage(str(path))
+        assert not image.isNull()
+        assert image.width() > 0 and image.height() > 0
+        assert path.stat().st_size > 1000  # a blank grab would compress to almost nothing
+
+
+def test_the_capture_composites_overlays(qtbot: QtBot, themed) -> None:
+    """The bars are separate windows: the capture must composite them (8.3)."""
+    state = next(s for s in screenshots.build() if s.name == "video-controls")
+    root, overlays = state.build(None)
+    qtbot.addWidget(root)
+    image = screenshots.capture(root, overlays)
+    # The middle of the window is the black video surface; the top bar is the
+    # overlay's surface colour. Both come from different windows.
+    assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#000000"
+    assert image.pixelColor(image.width() // 2, 28).name().lower() == theme.SURFACE.lower()

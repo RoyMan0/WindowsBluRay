@@ -12,7 +12,8 @@ the video without covering anything else.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtCore import QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -65,6 +66,34 @@ class OverlayWindow(QWidget):
     def place(self, rect: QRect) -> None:
         """Move and resize the overlay to a global-geometry rectangle."""
         self.setGeometry(rect)
+
+    def paintEvent(self, event) -> None:
+        """Draw the panel background from the theme tokens.
+
+        Section 8.3 requires the translucent background attribute, but a
+        translucent window's stylesheet background is not painted on every
+        platform — the offscreen platform skips it, which would leave the
+        controls floating over the video with no panel. So the panel is drawn
+        here from the very tokens the stylesheet uses: the plain SURFACE
+        rectangle of ``role="overlay"``, or the bordered ``role="panel"``
+        one. On platforms that do paint the stylesheet background the result
+        is the same colour twice.
+        """
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        width = float(self.width())
+        height = float(self.height())
+        if self.property("role") == "panel":
+            painter.setPen(QPen(QColor(theme.LINE), 1))
+            painter.setBrush(QColor(theme.SURFACE))
+            painter.drawRoundedRect(
+                QRectF(0.5, 0.5, width - 1, height - 1), theme.RADIUS, theme.RADIUS
+            )
+        else:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.SURFACE))
+            painter.drawRoundedRect(QRectF(0, 0, width, height), theme.RADIUS, theme.RADIUS)
+        painter.end()
 
     def enterEvent(self, event) -> None:
         self._pointer_inside = True

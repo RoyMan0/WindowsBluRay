@@ -214,6 +214,10 @@ class MenuRow(QWidget):
             check.setPixmap(icons.pixmap("check", 16, theme.ACCENT))
         layout.addWidget(check)
         label = QLabel(text)
+        # Rows sit in a fixed-width popup: a long chapter or track label must
+        # wrap, or the layout minimum would push it outside the popup and
+        # clip the text.
+        label.setWordWrap(True)
         layout.addWidget(label)
         layout.addStretch(1)
         self.setMinimumHeight(theme.CONTROL_MIN_HEIGHT)

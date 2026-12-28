@@ -12,7 +12,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 4, home screen
 - [x] Phase 5, playback screen
 - [x] Phase 6, info and settings
-- [ ] Phase 7, visual check
+- [x] Phase 7, visual check
 - [ ] Phase 8, packaging
 - [ ] Phase 9, final review
 
@@ -215,6 +215,48 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   setting can be changed and lost. Languages, hardware decoding and the
   library paths only take effect after a restart, and the dialog says so;
   quality, deinterlacing, passthrough and brightness apply at once.
+- Phase 7 plan, decided up front: `tools/screenshots.py` builds every
+  interface state (nine home, eleven playback, four settings-dialog states)
+  with `FakePlayer` and renders it to `screenshots/100` and
+  `screenshots/125`. The controls, popups and message panels are separate
+  top-level overlay windows (section 8.3), so one capture composites the
+  main-window grab with every visible overlay placed by its global geometry.
+  `QT_SCALE_FACTOR` must be set before the QApplication exists, so the tool
+  renders one scale per fresh child process; `screenshots/` is gitignored,
+  the PNGs are a developer artefact, never committed.
+- Phase 7: this session cannot reliably view images (no image viewing
+  capability), so the plan's fallback branch applies: `tests/test_visual.py`
+  builds every state at the 800 x 500 minimum size with the real theme
+  stylesheet and checks (1) no overlapping siblings in any layout and (2) no
+  label text wider than its label. Layouts are in logical pixels, identical
+  at 100 and 125 percent, so one geometry pass covers both scalings. A test
+  also renders the full set in-process as a regression check on the tool.
+- Phase 7: the geometry pass is not vacuous — across the 24 states it checks
+  798 visible widgets, 2689 sibling pairs and 1549 label visits, all clean.
+  The text-width check covers `QLabel` text; button and checkbox labels are
+  laid out at their size hints and were never observed to clip.
+- Phase 7 finding and fix: a translucent window's stylesheet background is
+  not painted on every platform — the offscreen platform skips it entirely
+  (`WA_StyledBackground` is set, yet the grab is fully transparent, and the
+  skip sits in the shared raster path, not platform code). The section 8.3
+  overlays would therefore float over the video with no panel. `OverlayWindow`
+  now draws its `role="overlay"` / `role="panel"` background from the theme
+  tokens in `paintEvent`; on platforms that do paint the stylesheet the same
+  colour is simply drawn twice. Needs a Windows check that the panels show
+  and the rounded corners stay transparent.
+- Phase 7 finding and fix: popup row labels did not wrap, so a long chapter
+  or track label (over ~25 characters) pushed its label outside the fixed
+  320px popup and clipped the text; `MenuRow` labels now wrap, with a
+  regression test that fails without the fix.
+- Phase 7: `tools/screenshots.py` runs to about 486 lines, past the 350
+  guideline. The 24 state builders, the overlay compositing and the CLI are
+  one unit — the state list is the tool's payload — and splitting it would
+  scatter the wiring, like `player/mpv_player.py` in Phase 3 and `VideoPage`
+  in Phase 5.
+- Phase 7: no fullscreen state is rendered: the offscreen screen is 800x800
+  and fullscreen adds no distinct UI element (the frameless window is a
+  Windows look). The HDR hint reuses the message overlay, so the BD-J notice
+  state covers that rendering too.
 
 ## Known issues
 
@@ -222,7 +264,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   carry `channels` and a `selected` flag. `track_menu.py` and `VideoPage`
   read them defensively — unknown parts are left out of a row, and the
   current track falls back to the last user choice when no entry is marked
-  selected. Needs a check against real playback (Phase 7).
+  selected. Needs a check against real playback; see "Needs Windows check".
 - The full test suite prints `QObject::killTimer: Timers cannot be stopped
   from another thread` warnings. They come from the real `DriveMonitor`
   thread torn down in `tests/test_startup.py`, predate Phase 5, and are
@@ -230,7 +272,8 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - Whether mpv's track-list entries carry `dolby-vision-profile` at all is
   unconfirmed on real hardware (section 8.7 assumes it). `stats.py` reads it
   defensively; without it, Dolby Vision content is classified by gamma like
-  any other HDR. Needs a check against a real DV disc (Phase 7).
+  any other HDR. Needs a check against a real DV disc; see "Needs Windows
+  check".
 
 ## Needs Windows check
 
@@ -280,3 +323,13 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - `QDesktopServices.openUrl` opening the library folder, the log folder and
   (from Phase 8) `THIRD_PARTY.md` on Windows, and the settings dialog and
   stats panel under real Windows 11 styling and 125/150 percent scaling.
+- The overlay panels on a real Windows window: that the SURFACE panels drawn
+  by `OverlayWindow.paintEvent` show over the video, that the rounded corners
+  stay transparent (`WA_TranslucentBackground`), and that where Windows does
+  paint the stylesheet background the double draw is invisible. The offscreen
+  platform skips the stylesheet background of translucent widgets entirely,
+  which is why the panels are drawn in code.
+- The rendered screenshots (`tools/screenshots.py`) viewed on a real machine
+  at 100, 125 and 150 percent scaling: this session had no image viewing
+  capability, so clipping, overlap, alignment and contrast were checked
+  geometrically, not visually.
