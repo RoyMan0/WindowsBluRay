@@ -14,14 +14,17 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Callable
 
 from PySide6.QtCore import QPoint, QRect, QTimer, Signal
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QToolButton, QVBoxLayout, QWidget
 
 from windowsbluray import errors
-from windowsbluray.keymap import Action
+from windowsbluray.player.base import PlayerBase
+from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT, BottomBar, TopBar
+from windowsbluray.ui.keymap import Action
 from windowsbluray.ui.overlay import MessageOverlay
 from windowsbluray.ui.stats import StatsPanel
 from windowsbluray.ui.surface import VideoSurface
@@ -80,7 +83,7 @@ class VideoPage(QWidget):
     menu_pointer_requested = Signal(QPoint, bool)  # widget position, is a click
     error_closed = Signal()
 
-    def __init__(self, settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
         self._position = 0.0
@@ -171,7 +174,7 @@ class VideoPage(QWidget):
     def menu_active(self) -> bool:
         return self._menu_active
 
-    def set_stats_source(self, player, settings) -> None:
+    def set_stats_source(self, player: PlayerBase, settings: Settings) -> None:
         """Hand the stats panel its data source; called on first playback."""
         self.stats_panel.set_source(player, settings)
 
@@ -415,7 +418,12 @@ class VideoPage(QWidget):
             lambda: self.more_popup.refresh(self._deinterlace, self._quality),
         )
 
-    def _toggle_popup(self, popup, anchor, build) -> None:
+    def _toggle_popup(
+        self,
+        popup: TrackPopup | ChapterPopup | MorePopup,
+        anchor: QToolButton,
+        build: Callable[[], None],
+    ) -> None:
         if self._open_popup is popup:
             self.close_popups()
             return
@@ -438,13 +446,13 @@ class VideoPage(QWidget):
         self._open_popup = None
         self._popup_anchor = None
 
-    def _on_audio_track_selected(self, value) -> None:
+    def _on_audio_track_selected(self, value: int | None) -> None:
         if value is not None:
             self._last_track["audio"] = int(value)
             self.audio_selected.emit(int(value))
         self.close_popups()
 
-    def _on_subtitle_track_selected(self, value) -> None:
+    def _on_subtitle_track_selected(self, value: int | None) -> None:
         self._last_track["sub"] = int(value) if value is not None else None
         self.subtitle_selected.emit(value)
         self.close_popups()
@@ -568,7 +576,7 @@ class VideoPage(QWidget):
         if self.message_overlay.isVisible():
             self._place_message()
 
-    def _place_popup(self, popup) -> None:
+    def _place_popup(self, popup: TrackPopup | ChapterPopup | MorePopup) -> None:
         origin = self.surface.mapToGlobal(QPoint(0, 0))
         surface_width = self.surface.width()
         surface_height = self.surface.height()

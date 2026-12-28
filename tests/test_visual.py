@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from PySide6.QtCore import QPoint, QRect
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLayout, QWidget
 from pytestqt.qtbot import QtBot
 
 from windowsbluray import paths
@@ -29,7 +31,7 @@ _REPO = Path(__file__).resolve().parents[1]
 MIN_SIZE = (800, 500)  # the window minimum (section 8.2)
 
 
-def _load_tool():
+def _load_tool() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "screenshots_tool", _REPO / "tools" / "screenshots.py"
     )
@@ -44,13 +46,13 @@ screenshots = _load_tool()
 
 
 @pytest.fixture(autouse=True)
-def hermetic(tmp_path, monkeypatch):
+def hermetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep settings, resume and status files inside the temp folder."""
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
 
 
 @pytest.fixture
-def themed(qapp):
+def themed(qapp: QApplication) -> Iterator[None]:
     """The real application stylesheet, restored afterwards."""
     qapp.setStyleSheet(theme.stylesheet())
     yield
@@ -83,7 +85,7 @@ def _layout_siblings(widget: QWidget) -> list[QWidget]:
         return []
     siblings: list[QWidget] = []
 
-    def walk(nested) -> None:
+    def walk(nested: QLayout) -> None:
         for index in range(nested.count()):
             item = nested.itemAt(index)
             if item is None:
@@ -108,7 +110,7 @@ def _overlaps(left: QRect, right: QRect) -> bool:
     return width > 0 and height > 0
 
 
-def test_no_overlapping_siblings(qtbot: QtBot, themed) -> None:
+def test_no_overlapping_siblings(qtbot: QtBot, themed: None) -> None:
     """No two visible siblings in one layout may share area (section 12)."""
     problems: list[str] = []
     for name, root, overlays in _build_all(qtbot):
@@ -148,7 +150,7 @@ def _too_wide(label: QLabel) -> bool:
     return any(metrics.horizontalAdvance(line) > width for line in lines)
 
 
-def test_no_text_wider_than_its_label(qtbot: QtBot, themed) -> None:
+def test_no_text_wider_than_its_label(qtbot: QtBot, themed: None) -> None:
     """At the minimum window size no label may clip its text (section 12)."""
     problems: list[str] = []
     for name, root, overlays in _build_all(qtbot):
@@ -163,7 +165,7 @@ def test_no_text_wider_than_its_label(qtbot: QtBot, themed) -> None:
     assert not problems, "\n".join(problems)
 
 
-def test_overlays_stay_inside_the_window(qtbot: QtBot, themed) -> None:
+def test_overlays_stay_inside_the_window(qtbot: QtBot, themed: None) -> None:
     """No overlay may hang outside the window, where it would be clipped."""
     problems: list[str] = []
     for name, root, overlays in _build_all(qtbot):
@@ -187,7 +189,7 @@ def test_overlays_stay_inside_the_window(qtbot: QtBot, themed) -> None:
 # --- the tool itself ---------------------------------------------------------
 
 
-def test_long_popup_rows_wrap_instead_of_clipping(qtbot: QtBot, themed) -> None:
+def test_long_popup_rows_wrap_instead_of_clipping(qtbot: QtBot, themed: None) -> None:
     """A long chapter title must wrap inside the fixed-width popup.
 
     A non-wrapping label's minimum width is its whole text, so a long row
@@ -207,7 +209,7 @@ def test_long_popup_rows_wrap_instead_of_clipping(qtbot: QtBot, themed) -> None:
             assert not _too_wide(label), f"row text clipped: {label.text()!r}"
 
 
-def test_the_tool_renders_every_state(qtbot: QtBot, tmp_path, themed) -> None:
+def test_the_tool_renders_every_state(qtbot: QtBot, tmp_path: Path, themed: None) -> None:
     count = screenshots.render_scale(1.0, tmp_path / "shots")
     assert count == len(screenshots.build())
     files = sorted((tmp_path / "shots" / "100").glob("*.png"))
@@ -219,7 +221,7 @@ def test_the_tool_renders_every_state(qtbot: QtBot, tmp_path, themed) -> None:
         assert path.stat().st_size > 1000  # a blank grab would compress to almost nothing
 
 
-def test_the_capture_composites_overlays(qtbot: QtBot, themed) -> None:
+def test_the_capture_composites_overlays(qtbot: QtBot, themed: None) -> None:
     """The bars are separate windows: the capture must composite them (8.3)."""
     state = next(s for s in screenshots.build() if s.name == "video-controls")
     root, overlays = state.build(None)

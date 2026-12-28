@@ -8,6 +8,7 @@ offscreen platform.
 from __future__ import annotations
 
 import pytest
+from pytestqt.qtbot import QtBot
 
 from windowsbluray.disc import drives, scanner
 from windowsbluray.disc.drives import DriveMonitor, DriveWorker
@@ -141,7 +142,7 @@ def test_scan_reports_an_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> No
 # --- DriveMonitor -----------------------------------------------------------
 
 
-def test_drive_monitor_starts_and_stops(qtbot) -> None:
+def test_drive_monitor_starts_and_stops(qtbot: QtBot) -> None:
     monitor = DriveMonitor()
     monitor.start()
     monitor.set_playing(True)

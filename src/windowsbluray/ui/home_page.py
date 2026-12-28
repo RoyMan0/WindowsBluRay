@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QPushButton,
     QStackedWidget,
     QToolButton,
@@ -271,7 +272,7 @@ class HomePage(QWidget):
     def _on_show_short_toggled(self, _checked: bool) -> None:
         self._rebuild_list()
 
-    def _on_title_activated(self, item) -> None:
+    def _on_title_activated(self, item: QListWidgetItem) -> None:
         row = self._title_list.row(item)
         if 0 <= row < len(self._titles):
             self.title_activated.emit(self._titles[row])

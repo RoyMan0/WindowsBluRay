@@ -19,7 +19,7 @@ class FakePlayer(PlayerBase):
         self.loaded: tuple[str, str, float] | None = None
         self.video_rect_value: tuple[int, int, int, int] = (0, 0, 1920, 1080)
 
-    def _record(self, name: str, *args) -> None:
+    def _record(self, name: str, *args: object) -> None:
         self.calls.append((name, args))
 
     def called(self, name: str) -> bool:

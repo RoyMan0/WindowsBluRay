@@ -10,8 +10,11 @@ showing "—" for anything unknown.
 from __future__ import annotations
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QLabel, QVBoxLayout
+from PySide6.QtGui import QHideEvent, QShowEvent
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from windowsbluray.player.base import PlayerBase
+from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.overlay import OverlayWindow, no_focus
 from windowsbluray.ui.track_menu import channel_label, codec_name
@@ -74,7 +77,7 @@ def _resolution(width: object, height: object) -> str:
     return ""
 
 
-def format_stats(state: dict, settings) -> list[tuple[str, str]]:
+def format_stats(state: dict, settings: Settings) -> list[tuple[str, str]]:
     """One ``(label, value)`` row per line of the panel (section 8.7).
 
     ``state`` is ``player.snapshot()``; unknown parts become "—".
@@ -147,7 +150,7 @@ class StatsPanel(OverlayWindow):
     REFRESH_INTERVAL_MS = 1000
     WIDTH = 280
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setProperty("role", "panel")
         self.setFixedWidth(self.WIDTH)
@@ -166,18 +169,18 @@ class StatsPanel(OverlayWindow):
         self._timer.setInterval(self.REFRESH_INTERVAL_MS)
         self._timer.timeout.connect(self.refresh)
 
-    def set_source(self, player, settings) -> None:
+    def set_source(self, player: PlayerBase, settings: Settings) -> None:
         """Where the panel reads its data from; called on first playback."""
         self._player = player
         self._settings = settings
         self.refresh()
 
-    def showEvent(self, event) -> None:
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.refresh()
         self._timer.start()
 
-    def hideEvent(self, event) -> None:
+    def hideEvent(self, event: QHideEvent) -> None:
         self._timer.stop()
         super().hideEvent(event)
 

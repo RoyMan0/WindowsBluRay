@@ -18,6 +18,7 @@ import subprocess
 import sys
 import urllib.request
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -27,7 +28,7 @@ VALID_NAME = "mpv-dev-x86_64-20261210-git-afd386480c.7z"
 DIGEST = "sha256:" + "ab" * 32
 
 
-def _load_tool():
+def _load_tool() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "fetch_libmpv", _REPO / "tools" / "fetch_libmpv.py"
     )

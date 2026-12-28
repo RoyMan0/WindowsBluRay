@@ -10,6 +10,7 @@ import importlib.util
 import shutil
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -17,7 +18,7 @@ _REPO = Path(__file__).resolve().parents[1]
 _BS = chr(92)  # backslash
 
 
-def _load_scanner():
+def _load_scanner() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "check_public", _REPO / "tools" / "check_public.py"
     )

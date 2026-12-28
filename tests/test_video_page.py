@@ -12,11 +12,12 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
-from windowsbluray.keymap import Action
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT
+from windowsbluray.ui.keymap import Action
+from windowsbluray.ui.overlay import OverlayWindow
 from windowsbluray.ui.video_page import VideoPage
 
 AUDIO_TRACKS = [
@@ -36,14 +37,14 @@ def make_page(qtbot: QtBot, settings: Settings | None = None) -> VideoPage:
     return page
 
 
-def enter_overlay(overlay) -> None:
+def enter_overlay(overlay: OverlayWindow) -> None:
     from PySide6.QtGui import QEnterEvent
 
     event = QEnterEvent(QPoint(1, 1), QPoint(1, 1), QPoint(1, 1))
     overlay.enterEvent(event)
 
 
-def leave_overlay(overlay) -> None:
+def leave_overlay(overlay: OverlayWindow) -> None:
     from PySide6.QtGui import QEnterEvent
 
     event = QEnterEvent(QPoint(1, 1), QPoint(1, 1), QPoint(1, 1))

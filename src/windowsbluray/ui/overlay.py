@@ -12,8 +12,8 @@ the video without covering anything else.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QEnterEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -67,7 +67,7 @@ class OverlayWindow(QWidget):
         """Move and resize the overlay to a global-geometry rectangle."""
         self.setGeometry(rect)
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         """Draw the panel background from the theme tokens.
 
         Section 8.3 requires the translucent background attribute, but a
@@ -95,12 +95,12 @@ class OverlayWindow(QWidget):
             painter.drawRoundedRect(QRectF(0, 0, width, height), theme.RADIUS, theme.RADIUS)
         painter.end()
 
-    def enterEvent(self, event) -> None:
+    def enterEvent(self, event: QEnterEvent) -> None:
         self._pointer_inside = True
         self.pointer_changed.emit(True)
         super().enterEvent(event)
 
-    def leaveEvent(self, event) -> None:
+    def leaveEvent(self, event: QEvent) -> None:
         self._pointer_inside = False
         self.pointer_changed.emit(False)
         super().leaveEvent(event)

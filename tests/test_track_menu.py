@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
 
+from windowsbluray.ui.overlay import OverlayWindow
 from windowsbluray.ui.track_menu import (
     ChapterPopup,
     MorePopup,
@@ -35,7 +36,7 @@ SUB_TRACKS = [
 ]
 
 
-def make_popup(qtbot: QtBot, popup):
+def make_popup[PopupT: OverlayWindow](qtbot: QtBot, popup: PopupT) -> PopupT:
     qtbot.addWidget(popup)
     return popup
 

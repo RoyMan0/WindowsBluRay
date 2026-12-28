@@ -14,7 +14,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 6, info and settings
 - [x] Phase 7, visual check
 - [x] Phase 8, packaging
-- [ ] Phase 9, final review
+- [x] Phase 9, final review
 
 ## Decisions
 
@@ -296,6 +296,63 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - Phase 8: ruff does not lint or format `.spec` files on a directory walk
   (checked empirically), so `WindowsBluRay.spec` needs no lint exclusion,
   unlike `PLAN.md`.
+- Phase 9: `keymap.py` moved from the package root into `ui/`. The section 4
+  file layout lists it under `ui/`; the section 8.6 heading and the section 4
+  Qt-free rule name it by basename only, which is how Phase 5 came to place
+  it at the root. The layout block is the authoritative map, so the file
+  moved and the four import sites (`main_window.py`, `video_page.py`,
+  `test_keymap.py`, `test_video_page.py`) were updated.
+- Phase 9: type hints added to every function in `src/`, `tools/` and
+  `tests/` (section 4 rule), verified with an AST sweep: arguments, `*args`,
+  `**kwargs` and returns. Tests annotate their fixtures (`tmp_path: Path`,
+  `monkeypatch: pytest.MonkeyPatch`, `qtbot: QtBot`, `qapp: QApplication`);
+  `tests/test_track_menu.py` uses a PEP 695 type parameter for its generic
+  helper; Qt event overrides use the concrete event types this PySide6 build
+  provides — `QEvent` for `leaveEvent`/`changeEvent`, because `QLeaveEvent`
+  and `QChangeEvent` do not exist in Qt 6.
+- Phase 9: the `DriveMonitor.scan_started` signal was removed. It was emitted
+  once and connected nowhere, in code or in tests — dead code, and section 13
+  requires that no placeholder code remains. The home page's "Reading disc..."
+  state is set synchronously by `MainWindow.scan`, so nothing was lost.
+- Phase 9: `controls.py` is 354 lines, just past the 350 guideline. It holds
+  the three section 8.5 control widgets as one cohesive module, and splitting
+  four lines' worth would scatter it, like the other over-limit files above.
+
+## Done
+
+All ten phases are complete and `.venv/bin/python tools/check.py` passes:
+`ruff check`, `ruff format --check`, `pytest` (635 tests) and
+`tools/check_public.py` all pass on the Linux development machine.
+
+What the Phase 9 review verified beyond the per-phase tests:
+
+- The section 4 file layout matches the repository (after moving `keymap.py`
+  into `ui/`), every function carries type hints, and the Qt-free modules
+  (`disc/`, `settings.py`, `resume.py`, `errors.py`, `keymap.py`,
+  `player/options.py`) import no widgets.
+- No `TODO`, `FIXME` or `NotImplementedError` remains anywhere; every bare
+  `pass` is deliberate error handling or a no-op stub.
+- Every declared signal is connected or emitted somewhere; the one dead
+  signal (`DriveMonitor.scan_started`) was removed.
+- `python -m windowsbluray --demo` starts on the offscreen platform and
+  exits 0 when the window is closed (section 13, item 2), with the data
+  directory redirected to a temporary folder.
+- `--self-test` writes an OK/FAIL report per step and exits 1 on this
+  machine, because libmpv is absent; that is the honest result until a
+  Windows run proves the option names against real libmpv.
+- The pinned requirements match section 2 exactly; the `LICENSE` is the
+  official GPL-3 text; `docs/WINDOWS_TESTING.md` carries 22 scenario
+  checkboxes; the CI workflow and spec match section 11.
+
+What could not be verified on Linux is stated plainly: everything listed
+under "Needs Windows check" above — real discs, drives, libmpv, the Windows
+title bar, overlays over the mpv surface, HDR output and the built exe. The
+app has never run against real hardware or a real disc.
+
+Section 13's "all work is committed locally" cannot be done from this
+session: its rules make the git repository read-only and hand the commit to
+the runner. The working tree is clean of anything but the Phase 9 changes,
+and nothing has been pushed.
 
 ## Known issues
 

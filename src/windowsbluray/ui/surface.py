@@ -12,7 +12,7 @@ and click to the disc menu instead.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from windowsbluray.ui.overlay import no_focus
@@ -45,7 +45,7 @@ class VideoSurface(QWidget):
         )
         self._click_timer.timeout.connect(self.clicked.emit)
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.fillRect(self.rect(), Qt.GlobalColor.black)
 
@@ -62,7 +62,7 @@ class VideoSurface(QWidget):
     def set_cursor_hidden(self, hidden: bool) -> None:
         self.setCursor(Qt.CursorShape.BlankCursor if hidden else Qt.CursorShape.ArrowCursor)
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         # Only a genuine single press arms the click timer. A double-click
         # arrives as a MouseButtonDblClick press, which must not restart it.
         if (
@@ -75,13 +75,13 @@ class VideoSurface(QWidget):
                 self._click_timer.start()
         super().mousePressEvent(event)
 
-    def mouseDoubleClickEvent(self, event) -> None:
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and not self._menu_mode:
             self._click_timer.stop()
             self.double_clicked.emit()
         super().mouseDoubleClickEvent(event)
 
-    def mouseMoveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._menu_mode:
             self.pointer_moved.emit(event.position().toPoint())
         super().mouseMoveEvent(event)

@@ -9,6 +9,7 @@ screen's intents, keys, error screen and resume saving work end to end.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
@@ -25,7 +26,7 @@ from windowsbluray.ui.main_window import MainWindow
 
 
 @pytest.fixture(autouse=True)
-def hermetic_data_dir(tmp_path, monkeypatch):
+def hermetic_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep every file write inside the temporary folder.
 
     Without this, ``closeEvent`` saves the settings to the real per-user data
@@ -41,7 +42,6 @@ class StubMonitor(QObject):
     disc_removed = Signal(str)
     disc_ready = Signal(object)
     scan_failed = Signal(str)
-    scan_started = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -92,14 +92,14 @@ def make_title(playlist: int = 801) -> Title:
 
 def make_window(
     qtbot: QtBot,
-    tmp_path,
+    tmp_path: Path,
     *,
     player: FakePlayer | None = None,
     monitor: StubMonitor | None = None,
     resume: ResumeStore | None = None,
     initial_path: str | None = None,
     geometry: str = "",
-):
+) -> tuple[MainWindow, FakePlayer, StubMonitor]:
     settings = Settings()
     settings.window_geometry = geometry
     p = player if player is not None else FakePlayer()
@@ -113,7 +113,7 @@ def make_window(
 # --- geometry --------------------------------------------------------------
 
 
-def test_default_geometry_and_minimum(qtbot: QtBot, tmp_path) -> None:
+def test_default_geometry_and_minimum(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     assert win.width() == 1180
     assert win.height() == 720
@@ -121,13 +121,13 @@ def test_default_geometry_and_minimum(qtbot: QtBot, tmp_path) -> None:
     assert win.minimumHeight() == 500
 
 
-def test_restores_saved_geometry(qtbot: QtBot, tmp_path) -> None:
+def test_restores_saved_geometry(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path, geometry="100,50,900,600")
     assert win.width() == 900
     assert win.height() == 600
 
 
-def test_bad_geometry_falls_back_to_default(qtbot: QtBot, tmp_path) -> None:
+def test_bad_geometry_falls_back_to_default(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path, geometry="a,b,c,d")
     assert win.width() == 1180
     assert win.height() == 720
@@ -136,7 +136,7 @@ def test_bad_geometry_falls_back_to_default(qtbot: QtBot, tmp_path) -> None:
 # --- startup ---------------------------------------------------------------
 
 
-def test_start_scans_the_initial_path(qtbot: QtBot, tmp_path) -> None:
+def test_start_scans_the_initial_path(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path, initial_path="/disc")
     win.start()
     assert mon.started
@@ -144,7 +144,7 @@ def test_start_scans_the_initial_path(qtbot: QtBot, tmp_path) -> None:
     assert win._home._empty_message.text() == "Reading disc..."
 
 
-def test_bdj_ready_comes_from_settings(qtbot: QtBot, tmp_path) -> None:
+def test_bdj_ready_comes_from_settings(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     settings = Settings()
     settings.java_home = ""
@@ -162,7 +162,7 @@ def test_bdj_ready_comes_from_settings(qtbot: QtBot, tmp_path) -> None:
 # --- disc state and playback ---------------------------------------------
 
 
-def test_disc_ready_shows_the_disc(qtbot: QtBot, tmp_path) -> None:
+def test_disc_ready_shows_the_disc(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     info = make_disc()
     mon.disc_ready.emit(info)
@@ -171,7 +171,7 @@ def test_disc_ready_shows_the_disc(qtbot: QtBot, tmp_path) -> None:
     assert win._home._stack.currentIndex() == 1
 
 
-def test_disc_ready_shows_resume(qtbot: QtBot, tmp_path) -> None:
+def test_disc_ready_shows_resume(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, _, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -179,14 +179,14 @@ def test_disc_ready_shows_resume(qtbot: QtBot, tmp_path) -> None:
     assert win._home._play_button.text() == "Resume at 1:02:15"
 
 
-def test_play_without_resume_uses_longest(qtbot: QtBot, tmp_path) -> None:
+def test_play_without_resume_uses_longest(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc(device="/disc"))
     win._on_play()
     assert player.loaded == ("/disc", "longest", 0.0)
 
 
-def test_play_with_resume_uses_the_saved_position(qtbot: QtBot, tmp_path) -> None:
+def test_play_with_resume_uses_the_saved_position(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, player, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -195,7 +195,7 @@ def test_play_with_resume_uses_the_saved_position(qtbot: QtBot, tmp_path) -> Non
     assert player.loaded == ("/disc", "mpls/00800", 3730.0)
 
 
-def test_start_over_ignores_resume(qtbot: QtBot, tmp_path) -> None:
+def test_start_over_ignores_resume(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, player, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -204,21 +204,21 @@ def test_start_over_ignores_resume(qtbot: QtBot, tmp_path) -> None:
     assert player.loaded == ("/disc", "longest", 0.0)
 
 
-def test_menu_plays_the_menu(qtbot: QtBot, tmp_path) -> None:
+def test_menu_plays_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_menu()
     assert player.loaded == ("/disc", "menu", 0.0)
 
 
-def test_title_plays_its_playlist(qtbot: QtBot, tmp_path) -> None:
+def test_title_plays_its_playlist(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_title(make_title(playlist=801))
     assert player.loaded == ("/disc", "mpls/00801", 0.0)
 
 
-def test_play_without_a_disc_does_nothing(qtbot: QtBot, tmp_path) -> None:
+def test_play_without_a_disc_does_nothing(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     win._on_play()
     assert player.loaded is None
@@ -227,7 +227,7 @@ def test_play_without_a_disc_does_nothing(qtbot: QtBot, tmp_path) -> None:
 # --- drive events ---------------------------------------------------------
 
 
-def test_scan_failed_clears_the_disc(qtbot: QtBot, tmp_path) -> None:
+def test_scan_failed_clears_the_disc(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     mon.scan_failed.emit("bad disc")
@@ -235,20 +235,20 @@ def test_scan_failed_clears_the_disc(qtbot: QtBot, tmp_path) -> None:
     assert win._home._stack.currentIndex() == 0
 
 
-def test_disc_inserted_scans_the_drive(qtbot: QtBot, tmp_path) -> None:
+def test_disc_inserted_scans_the_drive(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     mon.disc_inserted.emit("E:\\")
     assert mon.scan_requests == ["E:\\"]
 
 
-def test_disc_removed_clears_the_current_disc(qtbot: QtBot, tmp_path) -> None:
+def test_disc_removed_clears_the_current_disc(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc(device="E:\\"))
     mon.disc_removed.emit("E:\\")
     assert win._disc is None
 
 
-def test_drive_selected_scans(qtbot: QtBot, tmp_path) -> None:
+def test_drive_selected_scans(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     win._home.drive_selected.emit("F:\\")
     assert mon.scan_requests == ["F:\\"]
@@ -257,7 +257,7 @@ def test_drive_selected_scans(qtbot: QtBot, tmp_path) -> None:
 # --- shutdown and geometry saving ----------------------------------------
 
 
-def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path) -> None:
+def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win.shutdown()
     assert mon.stopped
@@ -265,7 +265,9 @@ def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path) -> None:
     assert player.called("shutdown")
 
 
-def test_save_geometry_updates_settings(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+def test_save_geometry_updates_settings(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(main_window, "save_settings", lambda _s: None)
     win, _, _ = make_window(qtbot, tmp_path)
     win.resize(900, 600)
@@ -278,7 +280,9 @@ def test_save_geometry_updates_settings(qtbot: QtBot, tmp_path, monkeypatch) -> 
 # --- playback screen integration (Phase 5) ---------------------------------
 
 
-def press(win: MainWindow, key: int, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+def press(
+    win: MainWindow, key: int, modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
+) -> None:
     """Send a key press to the main window, as Qt would."""
     event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
     win.keyPressEvent(event)
@@ -291,7 +295,7 @@ def start_with_position(win: MainWindow, player: FakePlayer, position: float = 3
     player.set_position(position)
 
 
-def test_first_playback_attaches_the_player_once(qtbot: QtBot, tmp_path) -> None:
+def test_first_playback_attaches_the_player_once(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -302,7 +306,7 @@ def test_first_playback_attaches_the_player_once(qtbot: QtBot, tmp_path) -> None
     assert win._stack.currentIndex() == 1  # the video page is showing
 
 
-def test_play_pauses_the_drive_monitor_and_home_resumes_it(qtbot: QtBot, tmp_path) -> None:
+def test_play_pauses_the_drive_monitor_and_home_resumes_it(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -314,7 +318,7 @@ def test_play_pauses_the_drive_monitor_and_home_resumes_it(qtbot: QtBot, tmp_pat
     assert win._stack.currentIndex() == 0
 
 
-def test_keys_only_reach_the_player_during_playback(qtbot: QtBot, tmp_path) -> None:
+def test_keys_only_reach_the_player_during_playback(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     press(win, Qt.Key.Key_Space)  # on the home page nothing happens
@@ -330,7 +334,7 @@ def test_keys_only_reach_the_player_during_playback(qtbot: QtBot, tmp_path) -> N
     assert player.calls[-1] == ("set_volume", (100,))  # clamped at the top
 
 
-def test_backspace_goes_home_and_stops_the_player(qtbot: QtBot, tmp_path) -> None:
+def test_backspace_goes_home_and_stops_the_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -340,7 +344,9 @@ def test_backspace_goes_home_and_stops_the_player(qtbot: QtBot, tmp_path) -> Non
     assert mon.playing == [True, False]
 
 
-def test_menu_pointer_is_forwarded_with_normalised_coordinates(qtbot: QtBot, tmp_path) -> None:
+def test_menu_pointer_is_forwarded_with_normalised_coordinates(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -351,7 +357,7 @@ def test_menu_pointer_is_forwarded_with_normalised_coordinates(qtbot: QtBot, tmp
     assert player.calls[-1] == ("menu_command", ("mouse-move", 0.0, 0.0))
 
 
-def test_menu_keys_reach_the_player(qtbot: QtBot, tmp_path) -> None:
+def test_menu_keys_reach_the_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -365,7 +371,9 @@ def test_menu_keys_reach_the_player(qtbot: QtBot, tmp_path) -> None:
     assert player.calls[-1] == ("seek_by", (-10,))
 
 
-def test_failed_shows_the_error_screen_and_closing_it_goes_home(qtbot: QtBot, tmp_path) -> None:
+def test_failed_shows_the_error_screen_and_closing_it_goes_home(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win.show()  # overlays only place while the window is visible
     mon.disc_ready.emit(make_disc())
@@ -378,7 +386,7 @@ def test_failed_shows_the_error_screen_and_closing_it_goes_home(qtbot: QtBot, tm
     assert win._stack.currentIndex() == 0
 
 
-def test_ended_goes_home_and_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+def test_ended_goes_home_and_saves_the_position(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -393,7 +401,7 @@ def test_ended_goes_home_and_saves_the_position(qtbot: QtBot, tmp_path) -> None:
     assert "Resume at" in win._home._play_button.text()
 
 
-def test_ended_near_the_end_deletes_the_resume_entry(qtbot: QtBot, tmp_path) -> None:
+def test_ended_near_the_end_deletes_the_resume_entry(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, player, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -405,7 +413,7 @@ def test_ended_near_the_end_deletes_the_resume_entry(qtbot: QtBot, tmp_path) -> 
     assert win._home._play_button.text() == "Play movie"  # nothing left to resume
 
 
-def test_pause_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+def test_pause_saves_the_position(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -416,7 +424,7 @@ def test_pause_saves_the_position(qtbot: QtBot, tmp_path) -> None:
     assert entry.position == 3735.0
 
 
-def test_close_while_playing_saves_the_position(qtbot: QtBot, tmp_path) -> None:
+def test_close_while_playing_saves_the_position(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -428,7 +436,7 @@ def test_close_while_playing_saves_the_position(qtbot: QtBot, tmp_path) -> None:
     assert player.called("shutdown")
 
 
-def test_disc_menu_during_play_saves_then_loads_the_menu(qtbot: QtBot, tmp_path) -> None:
+def test_disc_menu_during_play_saves_then_loads_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -440,7 +448,7 @@ def test_disc_menu_during_play_saves_then_loads_the_menu(qtbot: QtBot, tmp_path)
     assert entry.position == 3735.0
 
 
-def test_resume_disabled_hides_the_button_and_skips_saving(qtbot: QtBot, tmp_path) -> None:
+def test_resume_disabled_hides_the_button_and_skips_saving(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, player, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -454,7 +462,7 @@ def test_resume_disabled_hides_the_button_and_skips_saving(qtbot: QtBot, tmp_pat
     assert win._resume.get("abc123").position == 3735.0  # the entry was left alone
 
 
-def test_passthrough_disables_the_volume_slider(qtbot: QtBot, tmp_path) -> None:
+def test_passthrough_disables_the_volume_slider(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win._settings.passthrough = True
     mon.disc_ready.emit(make_disc())
@@ -463,7 +471,9 @@ def test_passthrough_disables_the_volume_slider(qtbot: QtBot, tmp_path) -> None:
     assert "receiver" in win._video.bottom_bar._volume_slider.toolTip()
 
 
-def test_deinterlace_and_quality_reach_the_player_and_settings(qtbot: QtBot, tmp_path) -> None:
+def test_deinterlace_and_quality_reach_the_player_and_settings(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -475,7 +485,7 @@ def test_deinterlace_and_quality_reach_the_player_and_settings(qtbot: QtBot, tmp
     assert win._settings.quality == "performance"
 
 
-def test_mute_toggles(qtbot: QtBot, tmp_path) -> None:
+def test_mute_toggles(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -485,7 +495,7 @@ def test_mute_toggles(qtbot: QtBot, tmp_path) -> None:
     assert player.calls[-1] == ("set_muted", (False,))
 
 
-def test_bdj_notice_reaches_the_video_page(qtbot: QtBot, tmp_path) -> None:
+def test_bdj_notice_reaches_the_video_page(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win.show()  # overlays only place while the window is visible
     mon.disc_ready.emit(make_disc())
@@ -498,21 +508,21 @@ def test_bdj_notice_reaches_the_video_page(qtbot: QtBot, tmp_path) -> None:
 # --- Phase 6: settings dialog, playback info, HDR hint, power quality ----------
 
 
-def test_home_settings_icon_opens_the_dialog(qtbot: QtBot, tmp_path) -> None:
+def test_home_settings_icon_opens_the_dialog(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     assert win._settings_dialog is not None
     assert win._settings_dialog.isVisible()
 
 
-def test_video_settings_item_opens_the_dialog(qtbot: QtBot, tmp_path) -> None:
+def test_video_settings_item_opens_the_dialog(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     win._video.settings_requested.emit()
     assert win._settings_dialog is not None
     assert win._settings_dialog.isVisible()
 
 
-def test_reopening_settings_keeps_the_one_open_dialog(qtbot: QtBot, tmp_path) -> None:
+def test_reopening_settings_keeps_the_one_open_dialog(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     first = win._settings_dialog
@@ -520,7 +530,7 @@ def test_reopening_settings_keeps_the_one_open_dialog(qtbot: QtBot, tmp_path) ->
     assert win._settings_dialog is first
 
 
-def test_dialog_quality_change_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+def test_dialog_quality_change_reaches_the_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     win._settings_dialog._quality_combo.setCurrentIndex(2)  # Performance
@@ -528,7 +538,7 @@ def test_dialog_quality_change_reaches_the_player(qtbot: QtBot, tmp_path) -> Non
     assert win._settings.quality == "performance"
 
 
-def test_dialog_passthrough_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+def test_dialog_passthrough_reaches_the_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     win._settings_dialog._passthrough_check.setChecked(True)
@@ -536,14 +546,14 @@ def test_dialog_passthrough_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
     assert win._video.bottom_bar._volume_slider.isEnabled() is False
 
 
-def test_dialog_brightness_reaches_the_player(qtbot: QtBot, tmp_path) -> None:
+def test_dialog_brightness_reaches_the_player(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     win._settings_dialog._brightness_slider.setValue(400)
     assert player.calls[-1] == ("set_subtitle_brightness", (400,))
 
 
-def test_dialog_saves_on_close(qtbot: QtBot, tmp_path) -> None:
+def test_dialog_saves_on_close(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     win._home.settings_requested.emit()
     win._settings_dialog._audio_language.setText("en")
@@ -552,7 +562,7 @@ def test_dialog_saves_on_close(qtbot: QtBot, tmp_path) -> None:
     assert saved["audio_language"] == "en"
 
 
-def test_playback_info_toggles_the_stats_panel(qtbot: QtBot, tmp_path) -> None:
+def test_playback_info_toggles_the_stats_panel(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win.show()  # overlays only place while the window is visible
     mon.disc_ready.emit(make_disc())
@@ -564,7 +574,7 @@ def test_playback_info_toggles_the_stats_panel(qtbot: QtBot, tmp_path) -> None:
     assert not win._video.stats_panel.isVisible()
 
 
-def test_hdr_hint_shows_once(qtbot: QtBot, tmp_path) -> None:
+def test_hdr_hint_shows_once(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win.show()  # overlays only place while the window is visible
     mon.disc_ready.emit(make_disc())
@@ -583,7 +593,7 @@ def test_hdr_hint_shows_once(qtbot: QtBot, tmp_path) -> None:
     assert not win._video.message_overlay.isVisible()  # once ever, not per session
 
 
-def test_hdr_hint_is_persisted(qtbot: QtBot, tmp_path) -> None:
+def test_hdr_hint_is_persisted(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -594,7 +604,7 @@ def test_hdr_hint_is_persisted(qtbot: QtBot, tmp_path) -> None:
     assert saved["hdr_hint_shown"] is True
 
 
-def test_hdr_hint_not_shown_for_hdr_output(qtbot: QtBot, tmp_path) -> None:
+def test_hdr_hint_not_shown_for_hdr_output(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -605,7 +615,7 @@ def test_hdr_hint_not_shown_for_hdr_output(qtbot: QtBot, tmp_path) -> None:
     assert win._settings.hdr_hint_shown is False
 
 
-def test_subtitles_on_by_default_applies_once(qtbot: QtBot, tmp_path) -> None:
+def test_subtitles_on_by_default_applies_once(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win._settings.subtitles_on = True
     mon.disc_ready.emit(make_disc())
@@ -617,7 +627,7 @@ def test_subtitles_on_by_default_applies_once(qtbot: QtBot, tmp_path) -> None:
     assert sum(1 for call in player.calls if call[0] == "set_subtitle") == 1
 
 
-def test_subtitles_off_by_default_does_nothing(qtbot: QtBot, tmp_path) -> None:
+def test_subtitles_off_by_default_does_nothing(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     mon.disc_ready.emit(make_disc())
     win._on_play()
@@ -625,7 +635,7 @@ def test_subtitles_off_by_default_does_nothing(qtbot: QtBot, tmp_path) -> None:
     assert not any(call[0] == "set_subtitle" for call in player.calls)
 
 
-def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path) -> None:
+def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win._settings.start_with_menu = True
     mon.disc_ready.emit(make_disc())
@@ -633,7 +643,7 @@ def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path) -> None:
     assert player.loaded == ("/disc", "menu", 0.0)
 
 
-def test_resume_wins_over_start_with_menu(qtbot: QtBot, tmp_path) -> None:
+def test_resume_wins_over_start_with_menu(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")
     win, player, mon = make_window(qtbot, tmp_path, resume=resume)
@@ -643,7 +653,9 @@ def test_resume_wins_over_start_with_menu(qtbot: QtBot, tmp_path) -> None:
     assert player.loaded == ("/disc", "mpls/00800", 3730.0)
 
 
-def test_power_sync_applies_performance_on_battery(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+def test_power_sync_applies_performance_on_battery(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     monkeypatch.setattr(winapi, "on_battery", lambda: True)
     win._sync_auto_quality()
@@ -652,7 +664,9 @@ def test_power_sync_applies_performance_on_battery(qtbot: QtBot, tmp_path, monke
     assert sum(1 for call in player.calls if call[0] == "apply_quality") == 1
 
 
-def test_power_sync_applies_quality_on_ac(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+def test_power_sync_applies_quality_on_ac(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     monkeypatch.setattr(winapi, "on_battery", lambda: True)
     win._sync_auto_quality()
@@ -661,7 +675,9 @@ def test_power_sync_applies_quality_on_ac(qtbot: QtBot, tmp_path, monkeypatch) -
     assert player.calls[-1] == ("apply_quality", ("quality",))
 
 
-def test_power_sync_leaves_explicit_quality_alone(qtbot: QtBot, tmp_path, monkeypatch) -> None:
+def test_power_sync_leaves_explicit_quality_alone(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     win, player, _ = make_window(qtbot, tmp_path)
     win._settings.quality = "performance"
     monkeypatch.setattr(winapi, "on_battery", lambda: True)
@@ -669,7 +685,7 @@ def test_power_sync_leaves_explicit_quality_alone(qtbot: QtBot, tmp_path, monkey
     assert not any(call[0] == "apply_quality" for call in player.calls)
 
 
-def test_power_timer_runs_while_the_window_runs(qtbot: QtBot, tmp_path) -> None:
+def test_power_timer_runs_while_the_window_runs(qtbot: QtBot, tmp_path: Path) -> None:
     win, _, _ = make_window(qtbot, tmp_path)
     win.start()
     assert win._power_timer.isActive()

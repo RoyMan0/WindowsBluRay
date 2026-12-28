@@ -13,6 +13,7 @@ import random
 import builders
 import pytest
 
+from windowsbluray.disc.models import Title
 from windowsbluray.disc.mpls import MAX_SIZE, MplsError, parse_mpls
 
 VIDEO_CODINGS = [
@@ -37,7 +38,7 @@ AUDIO_CODINGS = [
 ]
 
 
-def single_title(seconds: float = 100.0, playlist: int = 800):
+def single_title(seconds: float = 100.0, playlist: int = 800) -> Title:
     data = builders.mpls_file([builders.play_item(out_time=int(builders.TICKS * seconds))])
     return parse_mpls(data, playlist)
 

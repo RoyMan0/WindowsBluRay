@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 
-from windowsbluray.keymap import Action, menu_point, resolve
+from windowsbluray.ui.keymap import Action, menu_point, resolve
 
 NO_MOD = Qt.KeyboardModifier.NoModifier
 CTRL = Qt.KeyboardModifier.ControlModifier
@@ -61,7 +61,7 @@ _TABLE = [
 
 
 @pytest.mark.parametrize(("key", "menu", "expected"), _TABLE)
-def test_resolve_table(key, menu, expected) -> None:
+def test_resolve_table(key: Qt.Key, menu: bool, expected: Action | None) -> None:
     assert resolve(key, NO_MOD, menu, False) == expected
 
 

@@ -20,19 +20,19 @@ from windowsbluray.ui.settings_dialog import SettingsDialog
 
 
 @pytest.fixture(autouse=True)
-def hermetic_data_dir(tmp_path, monkeypatch):
+def hermetic_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``runtime.status`` looks in the data folder's ``libs``; keep it hermetic."""
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
 
 
 @pytest.fixture
-def dialog(qtbot: QtBot):
+def dialog(qtbot: QtBot) -> SettingsDialog:
     d = SettingsDialog(Settings())
     qtbot.addWidget(d)
     return d
 
 
-def tab_titles(dialog) -> list[str]:
+def tab_titles(dialog: SettingsDialog) -> list[str]:
     from PySide6.QtWidgets import QTabWidget
 
     tabs = dialog.findChild(QTabWidget)
@@ -42,16 +42,16 @@ def tab_titles(dialog) -> list[str]:
 # --- structure ----------------------------------------------------------------
 
 
-def test_dialog_has_the_four_sections(dialog) -> None:
+def test_dialog_has_the_four_sections(dialog: SettingsDialog) -> None:
     assert tab_titles(dialog) == ["Playback", "Audio and subtitles", "Disc support", "About"]
 
 
-def test_controls_have_accessible_names(dialog) -> None:
+def test_controls_have_accessible_names(dialog: SettingsDialog) -> None:
     for button in dialog.findChildren(QPushButton):
         assert button.accessibleName(), f"button {button.text()!r} has no accessible name"
 
 
-def test_about_shows_the_version_and_notices(dialog) -> None:
+def test_about_shows_the_version_and_notices(dialog: SettingsDialog) -> None:
     texts = [label.text() for label in dialog.findChildren(QLabel)]
     assert any(text.startswith("WindowsBluRay ") for text in texts)
     assert any("GNU General Public License" in text for text in texts)
@@ -61,7 +61,7 @@ def test_about_shows_the_version_and_notices(dialog) -> None:
 # --- playback tab ------------------------------------------------------------
 
 
-def test_quality_combo_writes_settings_and_emits(dialog, qtbot: QtBot) -> None:
+def test_quality_combo_writes_settings_and_emits(dialog: SettingsDialog, qtbot: QtBot) -> None:
     seen: list[str] = []
     dialog.quality_selected.connect(seen.append)
     dialog._quality_combo.setCurrentIndex(2)
@@ -69,7 +69,7 @@ def test_quality_combo_writes_settings_and_emits(dialog, qtbot: QtBot) -> None:
     assert seen == ["performance"]
 
 
-def test_deinterlace_combo_writes_settings_and_emits(dialog, qtbot: QtBot) -> None:
+def test_deinterlace_combo_writes_settings_and_emits(dialog: SettingsDialog, qtbot: QtBot) -> None:
     seen: list[str] = []
     dialog.deinterlace_selected.connect(seen.append)
     dialog._deint_combo.setCurrentIndex(1)
@@ -77,7 +77,7 @@ def test_deinterlace_combo_writes_settings_and_emits(dialog, qtbot: QtBot) -> No
     assert seen == ["yes"]
 
 
-def test_checkboxes_write_their_settings(dialog) -> None:
+def test_checkboxes_write_their_settings(dialog: SettingsDialog) -> None:
     dialog._hwdec_check.setChecked(False)
     dialog._resume_check.setChecked(False)
     dialog._start_menu_check.setChecked(True)
@@ -110,14 +110,14 @@ def test_dialog_emits_only_on_real_change() -> None:
 # --- audio and subtitles tab --------------------------------------------------
 
 
-def test_languages_write_the_settings(dialog) -> None:
+def test_languages_write_the_settings(dialog: SettingsDialog) -> None:
     dialog._audio_language.setText("en")
     dialog._subtitle_language.setText(" de ")
     assert dialog._settings.audio_language == "en"
     assert dialog._settings.subtitle_language == "de"
 
 
-def test_passthrough_writes_and_emits(dialog) -> None:
+def test_passthrough_writes_and_emits(dialog: SettingsDialog) -> None:
     seen: list[bool] = []
     dialog.passthrough_changed.connect(seen.append)
     dialog._passthrough_check.setChecked(True)
@@ -125,17 +125,17 @@ def test_passthrough_writes_and_emits(dialog) -> None:
     assert seen == [True]
 
 
-def test_passthrough_has_a_one_sentence_explanation(dialog) -> None:
+def test_passthrough_has_a_one_sentence_explanation(dialog: SettingsDialog) -> None:
     texts = [label.text() for label in dialog.findChildren(QLabel)]
     assert any("receiver" in text for text in texts)
 
 
-def test_subtitles_on_by_default(dialog) -> None:
+def test_subtitles_on_by_default(dialog: SettingsDialog) -> None:
     dialog._subs_on_check.setChecked(True)
     assert dialog._settings.subtitles_on is True
 
 
-def test_brightness_slider_writes_and_emits(dialog) -> None:
+def test_brightness_slider_writes_and_emits(dialog: SettingsDialog) -> None:
     seen: list[int] = []
     dialog.brightness_changed.connect(seen.append)
     dialog._brightness_slider.setValue(300)
@@ -154,7 +154,7 @@ def test_brightness_outside_the_range_is_clamped_for_display() -> None:
 # --- disc support tab ----------------------------------------------------------
 
 
-def test_disc_support_text_and_restart_note(dialog) -> None:
+def test_disc_support_text_and_restart_note(dialog: SettingsDialog) -> None:
     texts = [label.text() for label in dialog.findChildren(QLabel)]
     assert any(
         "You are responsible for following the laws where you live." in text for text in texts
@@ -162,7 +162,9 @@ def test_disc_support_text_and_restart_note(dialog) -> None:
     assert any(text == "Changes apply after a restart." for text in texts)
 
 
-def test_status_rows_come_from_runtime_status(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_status_rows_come_from_runtime_status(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         runtime,
         "status",
@@ -180,11 +182,13 @@ def test_status_rows_come_from_runtime_status(dialog, monkeypatch: pytest.Monkey
     assert "load failed" in labels
 
 
-def test_status_rows_refresh_on_show(dialog, monkeypatch: pytest.MonkeyPatch, qtbot: QtBot) -> None:
+def test_status_rows_refresh_on_show(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch, qtbot: QtBot
+) -> None:
     calls: list[int] = []
     real = runtime.status
 
-    def counting_status(settings):
+    def counting_status(settings: Settings) -> list[runtime.ComponentStatus]:
         calls.append(1)
         return real(settings)
 
@@ -195,7 +199,9 @@ def test_status_rows_refresh_on_show(dialog, monkeypatch: pytest.MonkeyPatch, qt
     assert len(calls) > before  # showEvent refreshed the rows
 
 
-def test_key_file_picker_writes_the_setting(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_key_file_picker_writes_the_setting(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("/tmp/keys/KEYDB.cfg", ""))
     )
@@ -204,7 +210,9 @@ def test_key_file_picker_writes_the_setting(dialog, monkeypatch: pytest.MonkeyPa
     assert dialog._key_file_edit.text() == "/tmp/keys/KEYDB.cfg"
 
 
-def test_java_folder_picker_writes_the_setting(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_java_folder_picker_writes_the_setting(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: "/opt/java")
     )
@@ -212,7 +220,9 @@ def test_java_folder_picker_writes_the_setting(dialog, monkeypatch: pytest.Monke
     assert dialog._settings.java_home == "/opt/java"
 
 
-def test_bdj_jar_picker_writes_the_setting(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bdj_jar_picker_writes_the_setting(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(
         QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("/tmp/bdj.jar", ""))
     )
@@ -220,7 +230,9 @@ def test_bdj_jar_picker_writes_the_setting(dialog, monkeypatch: pytest.MonkeyPat
     assert dialog._settings.bdj_jar == "/tmp/bdj.jar"
 
 
-def test_cancelled_picker_writes_nothing(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cancelled_picker_writes_nothing(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
     dialog._pick_key_file()
@@ -231,7 +243,9 @@ def test_cancelled_picker_writes_nothing(dialog, monkeypatch: pytest.MonkeyPatch
     assert dialog._settings.bdj_jar == ""
 
 
-def test_open_path_uses_the_desktop_services(dialog, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_open_path_uses_the_desktop_services(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from PySide6.QtGui import QDesktopServices
 
     opened: list[str] = []
@@ -242,7 +256,7 @@ def test_open_path_uses_the_desktop_services(dialog, monkeypatch: pytest.MonkeyP
     assert opened and opened[0].endswith("/tmp/logs")
 
 
-def test_open_log_folder_and_library_folder_buttons_exist(dialog) -> None:
+def test_open_log_folder_and_library_folder_buttons_exist(dialog: SettingsDialog) -> None:
     labels = [button.text() for button in dialog.findChildren(QPushButton)]
     assert "Open log folder" in labels
     assert "Open library folder" in labels

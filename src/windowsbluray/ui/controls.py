@@ -11,8 +11,8 @@ from __future__ import annotations
 import time
 from bisect import bisect_right
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -107,7 +107,7 @@ class SeekBar(QWidget):
 
     # --- mouse -------------------------------------------------------------
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._duration > 0:
             self._dragging = True
             self._position = self._time_at(event.position().x())
@@ -115,7 +115,7 @@ class SeekBar(QWidget):
             self._send_seek(force=True)
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         x = event.position().x()
         if self._dragging:
             self._position = self._time_at(x)
@@ -125,14 +125,14 @@ class SeekBar(QWidget):
             QToolTip.showText(event.globalPosition().toPoint(), self._hover_text(x), self)
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event) -> None:
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._dragging and event.button() == Qt.MouseButton.LeftButton:
             self._dragging = False
             if self._position != self._last_sent:
                 self._send_seek(force=True)  # the final seek is always sent
         super().mouseReleaseEvent(event)
 
-    def leaveEvent(self, event) -> None:
+    def leaveEvent(self, event: QEvent) -> None:
         QToolTip.hideText()
         super().leaveEvent(event)
 
@@ -153,7 +153,7 @@ class SeekBar(QWidget):
 
     # --- painting ----------------------------------------------------------
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)

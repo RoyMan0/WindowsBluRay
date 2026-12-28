@@ -8,6 +8,7 @@ parsers.
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterable
 
 TICKS = 45000
 
@@ -101,7 +102,13 @@ def lang_bytes(language: str = "eng") -> bytes:
     return _lang(language)
 
 
-def stream_table(video=(), audio=(), pg=(), ig=(), dv_count: int = 0) -> bytes:
+def stream_table(
+    video: Iterable[bytes] = (),
+    audio: Iterable[bytes] = (),
+    pg: Iterable[bytes] = (),
+    ig: Iterable[bytes] = (),
+    dv_count: int = 0,
+) -> bytes:
     entries = b"".join(video) + b"".join(audio) + b"".join(pg) + b"".join(ig)
     counts = bytes([len(video), len(audio), len(pg), len(ig), 0, 0, 0, dv_count])
     return _u16(len(entries)) + _u16(0) + counts + b"\x00" * 4 + entries
@@ -138,12 +145,12 @@ def play_item(
     return _u16(len(body)) + body
 
 
-def play_list(items) -> bytes:
+def play_list(items: Iterable[bytes]) -> bytes:
     body = b"".join(items)
     return _u32(len(body) + 10) + _u16(0) + _u16(len(items)) + _u16(0) + body
 
 
-def playlist_mark(marks=()) -> bytes:
+def playlist_mark(marks: Iterable[tuple[int, int, int]] = ()) -> bytes:
     """marks: iterable of (type, play_item_ref, time_ticks)."""
     mark_list = list(marks)
     body = b""
@@ -152,7 +159,9 @@ def playlist_mark(marks=()) -> bytes:
     return _u32(len(body) + 4) + _u16(len(mark_list)) + body
 
 
-def mpls_file(items, marks=(), version: int = 0x0200) -> bytes:
+def mpls_file(
+    items: Iterable[bytes], marks: Iterable[tuple[int, int, int]] = (), version: int = 0x0200
+) -> bytes:
     playlist = play_list(items)
     mark_section = playlist_mark(marks)  # always present, even when empty
     header_size = 20

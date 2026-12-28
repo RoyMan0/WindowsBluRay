@@ -15,9 +15,23 @@ from __future__ import annotations
 import logging
 
 from PySide6.QtCore import QEvent, QPoint, QTimer
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget
+from PySide6.QtGui import (
+    QCloseEvent,
+    QDragEnterEvent,
+    QDropEvent,
+    QKeyEvent,
+    QMoveEvent,
+    QResizeEvent,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMainWindow,
+    QStackedWidget,
+    QWidget,
+)
 
-from windowsbluray import keymap, winapi
+from windowsbluray import winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, Title
 from windowsbluray.player import options as mpv_options
@@ -25,7 +39,7 @@ from windowsbluray.player.base import PlayerBase
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
-from windowsbluray.ui import stats, theme
+from windowsbluray.ui import keymap, stats, theme
 from windowsbluray.ui.home_page import HomePage
 from windowsbluray.ui.settings_dialog import SettingsDialog
 from windowsbluray.ui.video_page import VideoPage
@@ -54,7 +68,7 @@ class MainWindow(QMainWindow):
         resume_store: ResumeStore | None = None,
         initial_path: str | None = None,
         monitor: DriveMonitor | None = None,
-        parent=None,
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._player = player
@@ -193,7 +207,7 @@ class MainWindow(QMainWindow):
         self._settings.window_geometry = f"{self.x()},{self.y()},{self.width()},{self.height()}"
         save_settings(self._settings)
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         self._save_progress()  # closing while playing saves the position
         self._resume_timer.stop()
         self._save_geometry()
@@ -423,7 +437,7 @@ class MainWindow(QMainWindow):
 
     # --- keys and window events ---------------------------------------------
 
-    def keyPressEvent(self, event) -> None:
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         if self._stack.currentWidget() is self._video:
             action = keymap.resolve(
                 event.key(), event.modifiers(), self._video.menu_active, self.isFullScreen()
@@ -434,15 +448,15 @@ class MainWindow(QMainWindow):
                 return
         super().keyPressEvent(event)
 
-    def moveEvent(self, event) -> None:
+    def moveEvent(self, event: QMoveEvent) -> None:
         super().moveEvent(event)
         self._video.sync_overlays()
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._video.sync_overlays()
 
-    def changeEvent(self, event) -> None:
+    def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.WindowStateChange:
             self._video.sync_overlays()
         super().changeEvent(event)
@@ -471,13 +485,13 @@ class MainWindow(QMainWindow):
 
     # --- drag and drop ----------------------------------------------------
 
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
             event.ignore()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event: QDropEvent) -> None:
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 self.scan(url.toLocalFile())

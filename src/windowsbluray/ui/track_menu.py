@@ -8,7 +8,10 @@ helpers are pure, so the row format is tested without any widgets.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -231,7 +234,7 @@ class MenuRow(QWidget):
     def checked(self) -> bool:
         return self._checked
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(event)
@@ -267,7 +270,9 @@ class _PopupBase(OverlayWindow):
             if widget is not None:
                 widget.deleteLater()
 
-    def add_row(self, text: str, on_click, checked: bool = False, level: int = 0) -> MenuRow:
+    def add_row(
+        self, text: str, on_click: Callable[[], None], checked: bool = False, level: int = 0
+    ) -> MenuRow:
         row = MenuRow(text, checked=checked, level=level)
         no_focus(row)
         row.clicked.connect(on_click)

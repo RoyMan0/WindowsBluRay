@@ -14,7 +14,7 @@ def make_store(tmp_path: Path) -> ResumeStore:
     return ResumeStore(tmp_path / "resume.json")
 
 
-def record(store: ResumeStore, **overrides) -> bool:
+def record(store: ResumeStore, **overrides: object) -> bool:
     arguments = {
         "disc_id": DISC,
         "playlist": 800,

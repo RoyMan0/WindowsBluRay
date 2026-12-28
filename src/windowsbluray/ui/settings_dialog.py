@@ -11,10 +11,11 @@ never opens the key file's contents.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from windowsbluray import APP_NAME, __version__, paths, runtime
+from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 
 # The brightness slider matches the popup's range (section 8.5); a stored
@@ -87,7 +89,7 @@ class SettingsDialog(QDialog):
     QUALITY_ITEMS = (("Auto", "auto"), ("Quality", "quality"), ("Performance", "performance"))
     DEINTERLACE_ITEMS = (("Auto", "auto"), ("On", "yes"), ("Off", "no"))
 
-    def __init__(self, settings, parent: QWidget | None = None) -> None:
+    def __init__(self, settings: Settings, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
         self.setWindowTitle("Settings")
@@ -294,7 +296,12 @@ class SettingsDialog(QDialog):
         return page
 
     def _add_path_row(
-        self, layout: QVBoxLayout, label: str, value: str, pick, on_text
+        self,
+        layout: QVBoxLayout,
+        label: str,
+        value: str,
+        pick: Callable[[], None],
+        on_text: Callable[[str], None],
     ) -> QLineEdit:
         row = QHBoxLayout()
         row.addWidget(QLabel(label))
@@ -350,7 +357,7 @@ class SettingsDialog(QDialog):
                 secondary.setWordWrap(True)
                 self._status_layout.addWidget(secondary)
 
-    def showEvent(self, event) -> None:
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self._refresh_disc_support()
 

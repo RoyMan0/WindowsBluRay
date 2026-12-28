@@ -99,7 +99,6 @@ class DriveMonitor(QObject):
     disc_removed = Signal(str)
     disc_ready = Signal(object)
     scan_failed = Signal(str)
-    scan_started = Signal()
 
     # Cross-thread requests: emitted on the UI thread, handled on the worker's.
     _scan_requested = Signal(str)
@@ -136,5 +135,4 @@ class DriveMonitor(QObject):
         self._set_playing.emit(playing)
 
     def request_scan(self, path: str) -> None:
-        self.scan_started.emit()
         self._scan_requested.emit(path)

@@ -13,12 +13,19 @@ import logging
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import TracebackType
+from typing import TYPE_CHECKING, Any
 
 from windowsbluray import APP_NAME, __version__, runtime
 from windowsbluray.player import options as mpv_options
 from windowsbluray.settings import Settings
 from windowsbluray.settings import load as load_settings
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication
+
+    from windowsbluray.disc.models import DiscInfo
+    from windowsbluray.ui.main_window import MainWindow
 
 log = logging.getLogger(__name__)
 
@@ -127,7 +134,7 @@ def _parse_start_args(args: list[str]) -> tuple[bool, bool, str | None]:
     return demo, safe_video, path
 
 
-def _demo_disc():
+def _demo_disc() -> DiscInfo:
     """An invented disc for ``--demo``, so the interface has something to show."""
     from windowsbluray.disc.models import (
         AudioStream,
@@ -164,7 +171,7 @@ def _demo_disc():
     )
 
 
-def _create_window(args: list[str], settings: Settings):
+def _create_window(args: list[str], settings: Settings) -> tuple[QApplication, MainWindow]:
     """Build the QApplication, the player and the main window.
 
     Raises :class:`runtime.RuntimeMissing` when the real player is asked for
@@ -206,7 +213,11 @@ def _show_dialog(message: str) -> None:
 def run_ui(args: list[str], settings: Settings) -> int:
     """Start the interface and run the event loop. Returns the exit code."""
 
-    def hook(exc_type, exc_value, exc_tb) -> None:
+    def hook(
+        exc_type: type[BaseException],
+        exc_value: BaseException,
+        exc_tb: TracebackType | None,
+    ) -> None:
         log.error("unhandled error", exc_info=(exc_type, exc_value, exc_tb))
         try:
             _show_dialog("The application hit an error and must close.")

@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
     from windowsbluray.player.fake_player import FakePlayer
     from windowsbluray.ui.main_window import MainWindow
+    from windowsbluray.ui.video_page import VideoPage
 
 ROOT = Path(__file__).resolve().parents[1]
 SCREENSHOTS_DIR = ROOT / "screenshots"
@@ -274,46 +275,46 @@ def _settings_state(size: tuple[int, int] | None, *, tab: int = 0) -> tuple[QWid
 # Playback-state setups: the difference between the video states.
 
 
-def _paused(_window, player, _video) -> None:
+def _paused(_window: MainWindow, player: FakePlayer, _video: VideoPage) -> None:
     player.set_paused(True)
 
 
-def _buffering(_window, player, _video) -> None:
+def _buffering(_window: MainWindow, player: FakePlayer, _video: VideoPage) -> None:
     player.buffering_changed.emit(True)
 
 
-def _error(_window, _player, video) -> None:
+def _error(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video.show_error(ERROR_MESSAGE)
 
 
-def _notice(_window, _player, video) -> None:
+def _notice(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video.feed_log("warn", "", BDJ_LOG_LINE)
 
 
-def _stats(_window, player, video) -> None:
+def _stats(_window: MainWindow, player: FakePlayer, video: VideoPage) -> None:
     player.state["video"] = dict(VIDEO_INFO)
     player.state["tracks"] = list(TRACKS)  # the fake player syncs no signals itself
     player.state["playlist"] = 800
     video.playback_info_requested.emit()
 
 
-def _audio_popup(_window, _player, video) -> None:
+def _audio_popup(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video._on_audio_requested()
 
 
-def _subtitle_popup(_window, _player, video) -> None:
+def _subtitle_popup(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video._on_subtitles_requested()
 
 
-def _chapter_popup(_window, _player, video) -> None:
+def _chapter_popup(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video._on_chapters_requested()
 
 
-def _more_popup(_window, _player, video) -> None:
+def _more_popup(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video._on_more_requested()
 
 
-def _menu_active(_window, _player, video) -> None:
+def _menu_active(_window: MainWindow, _player: FakePlayer, video: VideoPage) -> None:
     video.set_menu_active(True)
 
 
