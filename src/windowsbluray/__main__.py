@@ -1,13 +1,15 @@
 """Command-line entry point.
 
 PLAN.md section 9. ``--self-test`` proves that every mpv option name is valid
-in the real libmpv; the full UI startup lands with the home and playback
-screens in later phases. ``import mpv`` stays inside the self-test steps so
-this module imports cleanly where libmpv is missing.
+against the real libmpv. Ordinary startup builds the interface (the home
+screen); ``--demo`` uses FakePlayer and an invented disc, so it works on Linux
+with no libmpv. Qt and ``import mpv`` stay inside functions so this module
+imports cleanly where libmpv is missing.
 """
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -17,6 +19,8 @@ from windowsbluray import APP_NAME, __version__, runtime
 from windowsbluray.player import options as mpv_options
 from windowsbluray.settings import Settings
 from windowsbluray.settings import load as load_settings
+
+log = logging.getLogger(__name__)
 
 
 def run_self_test(settings: Settings, report_path: Path) -> int:
@@ -115,6 +119,109 @@ def _self_test_report(args: list[str]) -> str | None:
     return None
 
 
+def _parse_start_args(args: list[str]) -> tuple[bool, bool, str | None]:
+    """Split ``[path] [--demo] [--safe-video]`` into its three parts."""
+    demo = "--demo" in args
+    safe_video = "--safe-video" in args
+    path = next((arg for arg in args if arg and not arg.startswith("--")), None)
+    return demo, safe_video, path
+
+
+def _demo_disc():
+    """An invented disc for ``--demo``, so the interface has something to show."""
+    from windowsbluray.disc.models import (
+        AudioStream,
+        DiscInfo,
+        MenuKind,
+        SourceKind,
+        SubtitleStream,
+        Title,
+        VideoStream,
+    )
+
+    title = Title(
+        playlist=800,
+        duration=8040.0,
+        clips=(("00800.m2ts", 0, 100),),
+        chapters=tuple(float(i * 300) for i in range(24)),
+        angles=1,
+        video=(
+            VideoStream(codec="HEVC", resolution="3840x2160", fps="23.976", dynamic_range="HDR10"),
+        ),
+        audio=(AudioStream(codec="DTS-HD MA", channels="7.1", language="en"),),
+        subtitles=(SubtitleStream(language="en"),),
+    )
+    return DiscInfo(
+        kind=SourceKind.FOLDER,
+        device="demo",
+        root=None,
+        name="Demo Disc",
+        disc_id="demo-disc",
+        is_uhd=True,
+        menu=MenuKind.HDMV,
+        titles=(title,),
+        encrypted=False,
+    )
+
+
+def _create_window(args: list[str], settings: Settings):
+    """Build the QApplication, the player and the main window.
+
+    Raises :class:`runtime.RuntimeMissing` when the real player is asked for
+    and libmpv is not installed.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    from windowsbluray.resume import ResumeStore
+    from windowsbluray.ui import theme
+    from windowsbluray.ui.main_window import MainWindow
+
+    demo, safe_video, path = _parse_start_args(args)
+    app = QApplication.instance() or QApplication([])
+    app.setApplicationName(APP_NAME)
+    app.setStyleSheet(theme.stylesheet())
+    if demo:
+        from windowsbluray.player.fake_player import FakePlayer
+
+        player = FakePlayer()
+    else:
+        from windowsbluray.player.mpv_player import MpvPlayer
+
+        player = MpvPlayer(settings, safe_video=safe_video)
+    window = MainWindow(player, settings, resume_store=ResumeStore(), initial_path=path)
+    if demo:
+        window.show_disc(_demo_disc())
+    return app, window
+
+
+def _show_dialog(message: str) -> None:
+    """Show a simple error dialog, creating a QApplication if needed."""
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    if QApplication.instance() is None:
+        QApplication([])
+    QMessageBox.warning(None, APP_NAME, message)
+
+
+def run_ui(args: list[str], settings: Settings) -> int:
+    """Start the interface and run the event loop. Returns the exit code."""
+
+    def hook(exc_type, exc_value, exc_tb) -> None:
+        log.error("unhandled error", exc_info=(exc_type, exc_value, exc_tb))
+        try:
+            _show_dialog("The application hit an error and must close.")
+        except Exception:
+            pass
+
+    sys.excepthook = hook
+    app, window = _create_window(args, settings)
+    window.start()
+    window.show()
+    app.exec()
+    window.shutdown()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Parse arguments and start the application."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -127,8 +234,16 @@ def main(argv: list[str] | None = None) -> int:
             print("--self-test needs a report file path.")
             return 2
         return run_self_test(load_settings(), Path(report))
-    print(f"{APP_NAME} {__version__}: full startup arrives in a later phase.")
-    return 0
+    settings = load_settings()
+    try:
+        return run_ui(args, settings)
+    except runtime.RuntimeMissing as exc:
+        _show_dialog(str(exc))
+        return 1
+    except Exception:
+        log.exception("fatal error during startup")
+        _show_dialog("The application hit an error and must close.")
+        return 1
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 1, disc parsing
 - [x] Phase 2, support code
 - [x] Phase 3, player
-- [ ] Phase 4, home screen
+- [x] Phase 4, home screen
 - [ ] Phase 5, playback screen
 - [ ] Phase 6, info and settings
 - [ ] Phase 7, visual check
@@ -80,6 +80,30 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   private (`_state`), exposed only through `snapshot()`; `position_changed` is
   throttled to five per second and the last 50 warn/error log lines back the
   `failed` message via `errors.explain()`.
+- Phase 4: `ui/theme.py` is pure — hex colour tokens plus one QSS string — so
+  the theme is tested without a running Qt application, and `BG_RGB` feeds
+  `winapi.style_title_bar`. Controls are at least 36 px with an accent focus
+  ring and accessible names.
+- Phase 4: `ui/icons.py` holds only the two icons the home screen shows (disc,
+  settings) as single-colour SVGs tinted through `currentColor`; QtSvg renders
+  them at the device pixel ratio. Phase 5 adds the control icons as needed.
+- Phase 4: `disc/drives.py` splits into `DriveWorker` (pure logic with injectable
+  drive/disc functions, fully testable on Linux) and `DriveMonitor` (a QThread
+  plus a two-second timer). Scanning runs off the UI thread and detection pauses
+  while a disc is playing.
+- Phase 4: the home page is a pure view — it renders state and emits intent
+  signals — and `MainWindow` maps those to player calls. The resume position is
+  read from `ResumeStore` for the label and the play target; saving progress
+  during playback lands in Phase 5.
+- Phase 4: `--demo` builds a `FakePlayer`-backed window with an invented disc so
+  it runs on Linux with no libmpv; `--safe-video` maps to
+  `MpvPlayer(settings, safe_video=True)`; `RuntimeMissing` shows a dialog and
+  exits 1.
+- Phase 4: the settings icon emits `settings_requested` but `MainWindow` leaves it
+  unconnected until the Phase 6 settings dialog; the BD-J "needs Java" state is
+  driven by `Settings.java_home`/`bdj_jar`. The main window hosts only the home
+  page in its `QStackedWidget` for now, and `load_disc` before attach is a logged
+  no-op, so Phase-4 playback is safe without a video surface.
 
 ## Known issues
 
@@ -105,3 +129,9 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).
 - `--self-test` against real libmpv: every option name and the one-second WAV
   playback must report OK on Windows.
+- The dark title bar (`winapi.style_title_bar` through DwmSetWindowAttribute) on
+  a real Windows 11 window, and the remembered window geometry.
+- Real drive polling: `DriveMonitor` on its QThread detecting insert/eject via
+  `winapi.optical_drives` and the `X:\BDMV\index.bdmv` presence check.
+- `--demo` and the full UI on real Windows hardware; the Linux dev machine only
+  exercises the offscreen platform and the FakePlayer path.

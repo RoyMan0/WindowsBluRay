@@ -1,0 +1,162 @@
+"""The single source of colour, type and spacing (PLAN.md section 8.1).
+
+Everything the interface draws comes from here: one application stylesheet and
+no scattered inline styles. Colours are plain hex strings and the RGB tuple for
+the title bar, so this module is pure and testable without a running Qt
+application. The calm, empty-space look is deliberate: no gradients, glow,
+emoji or decorative text.
+"""
+
+from __future__ import annotations
+
+# Colour tokens (section 8.1).
+BG = "#101114"
+SURFACE = "#1A1C20"
+SURFACE_HOVER = "#24272C"
+LINE = "#2E3238"
+TEXT = "#F2F3F5"
+TEXT_DIM = "#A0A6AF"
+ACCENT = "#5B9DFF"
+DANGER = "#FF6B6B"
+
+COLORS: dict[str, str] = {
+    "bg": BG,
+    "surface": SURFACE,
+    "surface_hover": SURFACE_HOVER,
+    "line": LINE,
+    "text": TEXT,
+    "text_dim": TEXT_DIM,
+    "accent": ACCENT,
+    "danger": DANGER,
+}
+
+# The window and title bar background as an RGB tuple for winapi.style_title_bar.
+BG_RGB = (0x10, 0x11, 0x14)
+
+# Type scale. The family falls back to the system font when Segoe UI is absent.
+FONT_FAMILY = '"Segoe UI Variable", "Segoe UI"'
+DISC_NAME_SIZE = 28
+SECTION_SIZE = 16
+BODY_SIZE = 14
+SECONDARY_SIZE = 12
+
+# Layout. Spacing is a multiple of eight; the corner radius is eight.
+SPACING = 8
+RADIUS = 8
+CONTROL_MIN_HEIGHT = 36
+
+
+def stylesheet() -> str:
+    """The one application stylesheet (Qt Style Sheet).
+
+    Colours, the font, the eight-pixel spacing, the eight-pixel radius and the
+    thirty-six-pixel control minimum all come from the tokens above, so the
+    theme changes in exactly one place.
+    """
+    return f"""
+QWidget {{
+    background-color: {BG};
+    color: {TEXT};
+    font-family: {FONT_FAMILY};
+    font-size: {BODY_SIZE}px;
+}}
+QLabel {{
+    background: transparent;
+    color: {TEXT};
+}}
+QLabel[role="discName"] {{
+    font-size: {DISC_NAME_SIZE}px;
+    font-weight: 600;
+}}
+QLabel[role="section"] {{
+    font-size: {SECTION_SIZE}px;
+    font-weight: 600;
+}}
+QLabel[role="secondary"], QLabel[role="facts"] {{
+    color: {TEXT_DIM};
+    font-size: {SECONDARY_SIZE}px;
+}}
+QLabel[role="error"] {{
+    color: {DANGER};
+    font-size: {BODY_SIZE}px;
+}}
+QPushButton {{
+    background-color: {SURFACE};
+    color: {TEXT};
+    border: 1px solid {LINE};
+    border-radius: {RADIUS}px;
+    padding: {SPACING}px {SPACING * 2}px;
+    min-height: {CONTROL_MIN_HEIGHT - SPACING * 2}px;
+}}
+QPushButton:hover {{
+    background-color: {SURFACE_HOVER};
+}}
+QPushButton:focus {{
+    border: 2px solid {ACCENT};
+}}
+QPushButton:disabled {{
+    color: {TEXT_DIM};
+    border: 1px solid {LINE};
+}}
+QPushButton[role="primary"] {{
+    background-color: {ACCENT};
+    color: {BG};
+    border: none;
+    font-weight: 600;
+}}
+QPushButton[role="primary"]:hover {{
+    background-color: {ACCENT};
+}}
+QPushButton[role="primary"]:disabled {{
+    background-color: {SURFACE};
+    color: {TEXT_DIM};
+}}
+QToolButton {{
+    background: transparent;
+    border: none;
+    border-radius: {RADIUS}px;
+    padding: {SPACING}px;
+    min-width: {CONTROL_MIN_HEIGHT}px;
+    min-height: {CONTROL_MIN_HEIGHT}px;
+}}
+QToolButton:hover {{
+    background-color: {SURFACE_HOVER};
+}}
+QToolButton:focus {{
+    border: 2px solid {ACCENT};
+}}
+QCheckBox {{
+    color: {TEXT_DIM};
+    spacing: {SPACING}px;
+}}
+QCheckBox:focus {{
+    color: {TEXT};
+}}
+QListWidget, QComboBox {{
+    background-color: {SURFACE};
+    color: {TEXT};
+    border: 1px solid {LINE};
+    border-radius: {RADIUS}px;
+    padding: {SPACING / 2}px;
+    outline: none;
+}}
+QListWidget:focus, QComboBox:focus {{
+    border: 2px solid {ACCENT};
+}}
+QListWidget::item:hover, QComboBox:hover {{
+    background-color: {SURFACE_HOVER};
+}}
+QListWidget::item:selected, QComboBox QAbstractItemView::item:selected {{
+    background-color: {ACCENT};
+    color: {BG};
+}}
+QComboBox QAbstractItemView {{
+    background-color: {SURFACE};
+    border: 1px solid {LINE};
+    selection-background-color: {ACCENT};
+    selection-color: {BG};
+}}
+QMessageBox {{
+    background-color: {SURFACE};
+}}
+"""
