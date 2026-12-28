@@ -8,7 +8,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 0, setup
 - [x] Phase 1, disc parsing
 - [x] Phase 2, support code
-- [ ] Phase 3, player
+- [x] Phase 3, player
 - [ ] Phase 4, home screen
 - [ ] Phase 5, playback screen
 - [ ] Phase 6, info and settings
@@ -60,6 +60,26 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   lines, first rule wins; the BD-J notice is checked after all error rules; the
   generic AACS rule shows the matching line as its detail; details are truncated.
 - Phase 2: `format_duration` prints `2 h` for an exact hour, not `2 h 0 min`.
+- Phase 3: `import mpv` stays lazy, inside `MpvPlayer.__init__` after
+  `runtime.prepare(settings)`, because it fails when libmpv is missing.
+  `player/mpv_player.py` runs to about 460 lines, past the 350 guideline; it
+  holds the whole libmpv adapter (option build, 15 property observers, event
+  fan-out, never-crash wrappers) and splitting one cohesive class would only
+  scatter it.
+- Phase 3: python-mpv never turns on `END_FILE`/`FILE_LOADED` delivery by
+  itself, so `MpvPlayer._enable_file_events` calls the module's private
+  `_mpv_request_event(handle, event_id, 1)` when it exists. Without it the
+  player still runs; it just cannot see those events. Needs a Windows check.
+- Phase 3: `tests/mpv_stub.py` is a test double, like `tests/builders.py`: a
+  fake `mpv` module placed in `sys.modules` so `MpvPlayer` and `--self-test`
+  run on the Linux dev machine without libmpv. It records options, property
+  writes, commands, loaded files and events, and can be told to raise.
+- Phase 3: every libmpv access in `MpvPlayer` goes through `_set_property`,
+  `_get`, `_command` or `_apply_all`, each wrapped so a failing call is logged
+  and never raised; a bad option or a dead drive cannot crash the UI. State is
+  private (`_state`), exposed only through `snapshot()`; `position_changed` is
+  throttled to five per second and the last 50 warn/error log lines back the
+  `failed` message via `errors.explain()`.
 
 ## Known issues
 
@@ -74,3 +94,14 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   `libaacs.dll`/`libbdplus.dll` preload, and `JAVA_HOME`/`LIBBLURAY_CP` being
   picked up by libbluray. On the Linux dev machine only the fallback path runs.
 - The `winmode=0x1100` `ctypes.WinDLL` load flag on the target Python version.
+- Real `bd://` playback through libmpv: `bluray-device`, `loadfile`, the `start`
+  option and the edition/playlist mapping (`MpvPlayer.load_disc`,
+  `current_playlist`).
+- Real `END_FILE`/`FILE_LOADED` delivery: `_enable_file_events` calls
+  python-mpv's private `_mpv_request_event`; confirm libmpv sends the events,
+  that EOF raises `ended` and ERROR raises `failed`.
+- The section 6.2/6.3 video options on real hardware: `gpu-next`/`d3d11`/
+  `d3d11va`, the `gpu`/`no` `safe_video` fallback, `ewa_lanczossharp` versus
+  `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).
+- `--self-test` against real libmpv: every option name and the one-second WAV
+  playback must report OK on Windows.
