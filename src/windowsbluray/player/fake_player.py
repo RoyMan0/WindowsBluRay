@@ -33,6 +33,14 @@ class FakePlayer(PlayerBase):
         self._record("load_disc", device, target, start)
         self.loaded = (device, target, start)
 
+    def prepare_disc(self, device: str, target: str) -> None:
+        # UPDATE3 B1: the call is recorded like every other one.
+        self._record("prepare_disc", device, target)
+
+    def park(self) -> None:
+        # UPDATE3 B6: recorded; the fake keeps no session to park.
+        self._record("park")
+
     def stop(self) -> None:
         self._record("stop")
         self.state["position"] = 0.0

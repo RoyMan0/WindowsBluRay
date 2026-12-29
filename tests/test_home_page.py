@@ -544,3 +544,54 @@ def test_startup_focus_is_on_the_main_button(qtbot: QtBot) -> None:
     home.set_disc(make_disc(titles=(make_title(),)))
     QApplication.processEvents()
     assert home.focusWidget() is home._play_button
+
+
+# --- Phase 24, UPDATE3 B8: the preparation line ----------------------------
+
+
+def test_the_prepared_line_shows_its_three_states(qtbot: QtBot) -> None:
+    """B8: the secondary line below the buttons shows "Getting the disc
+    ready...", "Ready to play", or nothing. All buttons stay enabled."""
+    home = make_home(qtbot)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    home.set_prepared("opening")
+    assert home._prepared_line.text() == "Getting the disc ready..."
+    home.set_prepared("ready")
+    assert home._prepared_line.text() == "Ready to play"
+    home.set_prepared("")
+    assert home._prepared_line.text() == ""
+    for state in ("opening", "ready", ""):
+        home.set_prepared(state)
+        assert home._play_button.isEnabled()
+        assert home._menu_button.isEnabled()
+        assert home._all_titles_button.isEnabled()
+
+
+def test_the_prepared_line_sits_below_the_buttons(qtbot: QtBot) -> None:
+    """B8: the line is below the buttons."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    qtbot.waitExposed(home)
+    menu = home._menu_button
+    line = home._prepared_line
+    assert line.y() >= menu.y() + menu.height()
+
+
+def test_the_prepared_line_keeps_its_height_when_empty(qtbot: QtBot, themed: None) -> None:
+    """B8: the line keeps its height when empty, so that nothing jumps,
+    and it is never hidden."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    qtbot.waitExposed(home)
+    QApplication.processEvents()
+    home.set_prepared("ready")
+    QApplication.processEvents()
+    assert home._prepared_line.isVisible()
+    height = home._prepared_line.height()
+    assert height > 0
+    home.set_prepared("")
+    QApplication.processEvents()
+    assert home._prepared_line.isVisible()
+    assert home._prepared_line.height() == height  # nothing jumps

@@ -29,13 +29,76 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 21, update E
 - [x] Phase 22, update final check
 - [x] Phase 23, ready discs A
-- [ ] Phase 24, ready discs B
+- [x] Phase 24, ready discs B
 - [ ] Phase 25, ready discs C
 - [ ] Phase 26, ready discs D
 - [ ] Phase 27, ready discs final check
 
 ## Decisions
 
+- Phase 24 plan, decided up front: `UPDATE3.md` Part B items B1 to B10 only,
+  each with a failing test first, then the fix, then the box in `UPDATE3.md`
+  is ticked. B1: `PlayerBase` gains `prepare_disc(device, target)`, `park()`
+  and the signal `prepared_changed(str)`; `MpvPlayer.prepare_disc` opens the
+  disc like `load_disc` but with `pause=yes` and `_quiet` set, remembers a
+  session (device, target and the four settings B5 compares), does nothing
+  when the same device and target are already open, and in any other non-idle
+  state uses the A2 slot — never replacing a waiting `load_disc`. A new
+  pending kind `("prepare", device, target)` joins `("stop",)` and
+  `("load", ...)`. `FakePlayer` records both new calls. B2: `load_disc` takes
+  over a prepared disc when the state is `open`, the device matches
+  (case- and trailing-slash-insensitive), the four settings are unchanged and
+  the target fits (equal to the session's, or the session is not `menu`, the
+  request is `mpls/NNNNN` and that number is `current_playlist()`); a request
+  that arrives during an opening is stored and decided when `FILE_LOADED`
+  arrives, and a request that does not fit is logged and stops, then loads.
+  B3: taking over clears `_quiet`, seeks with `absolute` to `start` when the
+  position differs by more than 1 s (non-menu targets), sets `sid` as
+  `load_disc` does — but keeps a specific subtitle track that is already
+  chosen — sets `pause` to `no`, re-emits the cached editions, tracks,
+  chapters (the last chapter list is now cached), duration, video info, menu
+  active, paused (`False`) and position, and emits `file_loaded` last. B4:
+  `MainWindow` prepares after a scan put a disc on the home page, only for
+  `SourceKind.DRIVE`, only with `prepare_discs` on and only while the home
+  page is shown; the expected target comes from the new `Settings.last_start`
+  (`"movie"` from Play movie / Resume / Start over, `"menu"` from Disc menu,
+  `"menu"` also with `start_with_menu`), `"movie"` means `longest` or
+  `mpls/NNNNN` with a resume entry, `"menu"` only for `MenuKind.HDMV` (a
+  Java menu is never prepared — it would run behind the user's back). The
+  player attachment moves out of `_play` into one `_ensure_player()` helper;
+  a failure is logged, prepares nothing, and Play tries again. Preparing
+  never calls `keep_awake`, never pauses drive detection, never leaves the
+  home page. B5: the session comparison uses `audio_language`,
+  `subtitle_language`, `hardware_decoding` and `key_file`; because mpv is
+  created earlier than the first Play now, `alang` and `slang` are set before
+  every `loadfile` — through the `options/` property namespace, the mechanism
+  python-mpv's own `m[name] = value` uses (a plain `alang` property does not
+  exist in libmpv), so a language changed on the home page still counts. B6:
+  `park()` pauses and sets `_quiet` in `open` (the session stays), empties the
+  slot, sets `pause=yes` and `_quiet` in `opening` (the opening goes on as a
+  prepared one) and falls back to `stop()` in every other state;
+  `_go_home` calls it instead of `stop()` for a `DRIVE` disc with the setting
+  on and a playback not started with `menu`; after the movie ended the state
+  is already `idle`, so nothing is prepared again. B7: `stop()` on disc
+  removal, on scanning another source and when the setting is turned off; a
+  prepared file's failure after eject is the A3 quiet warning, never an error
+  screen; a disc inserted while the old one still opens is prepared afterwards
+  (the waiting prepare runs when the state becomes `idle`). B8: the new
+  `prepared_changed(str)` signal — `"opening"`, `"ready"`, `""` — is the one
+  signal sent while `_quiet` is set; the home page shows a secondary line
+  below the buttons (`Getting the disc ready...`, `Ready to play`, or
+  nothing) that keeps its height when empty; all buttons stay enabled. `"ready"`
+  is only emitted when no other request waits in the slot, so a discarded
+  preparation never flashes it. B9: `prepare_discs: bool = True` with the
+  checkbox "Get discs ready in the background" on the Playback tab; off means
+  exactly the phase-23 behaviour. B10: the four INFO lines —
+  `preparing E: (longest)`, `disc prepared in 17.2 s`, `using the prepared
+  disc`, `the prepared disc does not fit (menu requested), opening again` —
+  the reasons in brackets are `another disc`, `changed settings`,
+  `menu requested` or `a different target`. Tests cover each home button in
+  each preparation state, a resume position, eject while opening and while
+  ready, a disc swap, a folder and an ISO (never prepared), a failed
+  preparation followed by Play, and the setting turned off.
 - Phase 23 implementation notes, recorded as the work landed. A1: `MpvPlayer`
   has a private `_file_state` with the four values `idle`, `opening`, `open`,
   `closing` (module constants `_FILE_IDLE` and friends); `loadfile` runs only
@@ -1412,6 +1475,52 @@ every original assertion kept. The state machine leans on real mpv delivering
 `FILE_LOADED`/`END_FILE`; see "Needs Windows check". The commit belongs to
 the runner.
 
+Phase 24, ready discs B, is complete: `.venv/bin/python tools/check.py`
+passes with 1017 tests. Every UPDATE3 Part B item got a failing test first,
+then the fix, then its box in `UPDATE3.md` was ticked. B1
+`PlayerBase.prepare_disc(device, target)` opens the disc like `load_disc` but
+paused and quiet, remembers a session (device, target and the four B5
+settings), does nothing for the same open device and target, and in any other
+non-idle state uses the A2 slot without ever replacing a waiting `load_disc`;
+`FakePlayer` records the call. B2 `load_disc` takes over a prepared disc when
+the device matches (case- and trailing-slash-insensitive), the four settings
+are unchanged and the target fits — equal to the session's, or the session is
+not `menu`, the request is `mpls/NNNNN` and that number is
+`current_playlist()` — and a request that arrives during an opening is stored
+and decided when `FILE_LOADED` lands. B3 taking over clears `_quiet`, seeks
+with `absolute` past a one-second difference (non-menu targets), keeps a
+specific subtitle track, sets `pause=no`, re-emits the cached editions,
+tracks, chapters, duration, video info, menu active, paused (`False`) and
+position, and emits `file_loaded` last. B4 `MainWindow` prepares a `DRIVE`
+disc after a scan, only with `prepare_discs` on and only while the home page
+is shown, with the target from the new `Settings.last_start` (a Java menu is
+never prepared), creating the player through one `_ensure_player()` helper
+whose failure is logged and that Play retries; preparing never calls
+`keep_awake`, never pauses drive detection, never leaves the home page. B5
+the session compares `audio_language`, `subtitle_language`,
+`hardware_decoding` and `key_file`, and `alang`/`slang` are set before every
+`loadfile` through the `options/` namespace. B6 `park()` keeps a `DRIVE` disc
+open when going home — paused and quiet in `open`, the opening goes on as
+prepared in `opening`, `stop()` in every other state — and after the movie
+ended nothing is prepared again. B7 `stop()` on disc removal, on scanning
+another source and when the setting is turned off; an ejected prepared file's
+failure is the quiet A3 warning, never an error screen; a disc inserted while
+the old one opens is prepared afterwards. B8 the `prepared_changed(str)`
+signal — the one signal sent while `_quiet` — drives the home page's secondary
+line, which keeps its height when empty, with all buttons staying enabled. B9
+`prepare_discs: bool = True` with its Playback-tab checkbox; off means exactly
+the phase-23 behaviour. B10 the four INFO lines, seconds to one decimal. The
+spec's test matrix is covered: each home button in each preparation state
+(nothing prepared, opening, ready, and the parked flow end to end), a resume
+position, eject while opening and while ready, a disc swap, a folder and an
+ISO (never prepared), a failed preparation followed by Play, and the setting
+turned off. One reading is recorded: "parked" is a player state whose only
+home-page signal is `prepared_changed("ready")`, so at the UI level it is the
+ready state; the parked flow is additionally tested through `_go_home` →
+`park()`. The prepared-disc takeover and park timing, the `alang`/`slang`
+property names and the hidden prepared video page lean on real libmpv and a
+real disc; see "Needs Windows check". The commit belongs to the runner.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1671,3 +1780,18 @@ the runner.
   window in `shutdown` makes the close look immediate while a disc opens,
   with the watchdog still ending a hung stop. All of it is stubbed on the
   Linux dev machine.
+- The Phase 24 items on a real machine: that `alang` and `slang`, set through
+  the `options/` property namespace before every `loadfile`, really steer a
+  `bd://` opening's audio and subtitle choice — this is the mechanism
+  python-mpv's own `m[name] = value` uses, a plain `alang` property does not
+  exist in libmpv, and this machine has no libmpv to confirm it (B5); that the
+  prepared-disc takeover is instant and `park()` really leaves the disc open
+  and paused, so pressing the expected button starts from the prepared file
+  with no second opening and no frozen frame, and going home really keeps it
+  open (B2/B6 — the timing here is stubs only); that the hidden prepared video
+  page shows a correct picture the first time a takeover reveals it, not a
+  black or stale frame; that the drive's eject button and a disc removal while
+  a disc is ready let the prepared file go quietly and clear the home page's
+  line (B7); and how long a second opening of the same disc really takes, the
+  number the `disc prepared in N.N s` line reports (B10). All of it is stubbed
+  on the Linux dev machine, which has no libmpv, no drive and no disc.

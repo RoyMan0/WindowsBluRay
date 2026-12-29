@@ -72,6 +72,10 @@ class PlayerBase(QObject):
     ended = Signal()
     failed = Signal(str)
     log_line = Signal(str, str, str)
+    # UPDATE3 B8: "opening", "ready" or "". The one signal that is still
+    # sent while a prepared disc is quiet, so the home page can show its
+    # secondary line without any other public signal leaking.
+    prepared_changed = Signal(str)
 
     def attach(self, window_id: int) -> None:
         """Render into the native window with this handle.
@@ -84,6 +88,18 @@ class PlayerBase(QObject):
 
         ``target`` is ``"menu"``, ``"longest"`` or ``"mpls/00800"``.
         """
+
+    def prepare_disc(self, device: str, target: str) -> None:
+        """Open ``device`` at ``target`` quietly in the background
+        (UPDATE3 B1). Nothing the user sees moves; ``prepared_changed``
+        says when the disc is ready. May raise ``PlayerError`` like
+        ``load_disc`` does."""
+
+    def park(self) -> None:
+        """Put the player back to rest (UPDATE3 B6). For ``MpvPlayer``
+        with a prepared disc that means paused and silent — the session
+        is kept so the next press takes it over. Every other player
+        simply stops."""
 
     def stop(self) -> None:
         """Stop playback and unload the disc."""

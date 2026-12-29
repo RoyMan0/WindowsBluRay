@@ -1619,3 +1619,313 @@ def test_a_disc_swapped_during_a_scan_is_scanned(qtbot: QtBot, tmp_path: Path) -
     mon.disc_removed.emit("E:\\")
     mon.disc_inserted.emit("E:\\")
     assert mon.scan_requests == ["E:\\", "E:\\"]
+
+
+# --- Phase 24, UPDATE3 Part B: the app prepares the disc --------------------
+
+
+def make_drive_disc(
+    device: str = "E:",
+    disc_id: str = "drive123",
+    name: str = "Drive Disc",
+    menu: MenuKind = MenuKind.HDMV,
+) -> DiscInfo:
+    """A disc from a drive — the one kind UPDATE3 B4 prepares."""
+    return DiscInfo(
+        kind=SourceKind.DRIVE,
+        device=device,
+        root=None,
+        name=name,
+        disc_id=disc_id,
+        is_uhd=False,
+        menu=menu,
+        titles=(),
+        encrypted=False,
+    )
+
+
+def test_a_scanned_drive_disc_is_prepared(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: a scan that puts a drive disc on the home page opens it in the
+    background; the player is created first."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    assert ("prepare_disc", ("E:", "longest")) in player.calls
+    assert player.called("attach")  # the player exists before the first Play
+    assert win._stack.currentIndex() == 0  # the home page is still shown
+    assert mon.playing == []  # drive detection is never paused
+
+
+def test_preparing_never_calls_keep_awake(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B4: preparing never calls keep_awake."""
+    calls = make_awake_recorder(monkeypatch)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    assert calls == []
+    win._on_play()
+    assert calls == [True]  # only the playback holds it
+
+
+def test_the_player_is_created_once(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: the preparation creates the player; the first Play does not
+    attach a second time."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_play()
+    attaches = [call for call in player.calls if call[0] == "attach"]
+    assert len(attaches) == 1
+    assert win._player_attached is True
+
+
+def test_a_failed_creation_prepares_nothing_and_play_tries_again(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog
+) -> None:
+    """B4: if the player cannot be created, nothing is prepared and the log
+    says so; Play tries again."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    attempts = [0]
+    original_attach = player.attach
+
+    def flaky_attach(window_id: int) -> None:
+        attempts[0] += 1
+        if attempts[0] == 1:
+            raise OSError("no libmpv")
+        original_attach(window_id)
+
+    monkeypatch.setattr(player, "attach", flaky_attach)
+    with caplog.at_level(logging.WARNING, logger="windowsbluray.ui.main_window"):
+        mon.disc_ready.emit(make_drive_disc())
+    assert not player.called("prepare_disc")
+    assert win._player_attached is False
+    assert any("could not be created" in record.getMessage() for record in caplog.records)
+    win._on_play()  # Play tries again and succeeds
+    assert win._player_attached is True
+    assert player.called("load_disc")
+
+
+def test_a_folder_and_an_iso_are_never_prepared(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: only a drive disc is prepared."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())  # a folder
+    mon.disc_ready.emit(make_iso())  # an ISO
+    assert not player.called("prepare_disc")
+
+
+def test_no_preparing_with_the_setting_off(qtbot: QtBot, tmp_path: Path) -> None:
+    """B9: with the setting off, exactly the phase-23 behaviour remains."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.prepare_discs = False
+    mon.disc_ready.emit(make_drive_disc())
+    assert not player.called("prepare_disc")
+    assert not player.called("attach")
+
+
+def test_no_preparing_while_the_video_page_is_shown(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: a disc is prepared only while the home page is shown."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())  # a folder disc is played
+    win._on_play()
+    assert win._stack.currentIndex() == 1
+    mon.disc_ready.emit(make_drive_disc())  # a drive disc arrives during playback
+    assert not player.called("prepare_disc")
+
+
+def test_the_expected_target_comes_from_last_start(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: the target is what the user is expected to press."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.last_start = "menu"
+    mon.disc_ready.emit(make_drive_disc())
+    assert ("prepare_disc", ("E:", "menu")) in player.calls
+    player.calls.clear()
+    mon.disc_ready.emit(make_drive_disc(disc_id="other", device="F:"))
+    assert ("prepare_disc", ("F:", "menu")) in player.calls
+    player.calls.clear()
+    mon.disc_ready.emit(make_disc(device="G:"))  # the same expectation, a folder
+    assert not player.called("prepare_disc")
+
+
+def test_a_java_menu_is_never_prepared(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: a Java menu runs its program behind the user's back, so nothing
+    is prepared for it."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.last_start = "menu"
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    assert not player.called("prepare_disc")
+    player.calls.clear()
+    win._settings.start_with_menu = True
+    win._settings.last_start = "movie"
+    mon.disc_ready.emit(make_drive_disc(disc_id="bdj2", device="F:", menu=MenuKind.BDJ))
+    assert not player.called("prepare_disc")
+
+
+def test_start_with_menu_expects_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: with start_with_menu on, the expectation is the menu too."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.start_with_menu = True
+    mon.disc_ready.emit(make_drive_disc())
+    assert ("prepare_disc", ("E:", "menu")) in player.calls
+
+
+def test_a_resume_position_sets_the_prepare_target(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: for a movie start, a resume position means the title's mpls."""
+    store = ResumeStore(tmp_path / "resume.json")
+    store.record("drive123", 800, 1000.0, 8000.0, "Drive Disc")
+    win, player, mon = make_window(qtbot, tmp_path, resume=store)
+    mon.disc_ready.emit(make_drive_disc())
+    assert ("prepare_disc", ("E:", "mpls/00800")) in player.calls
+
+
+def test_the_home_buttons_remember_what_was_pressed(qtbot: QtBot, tmp_path: Path) -> None:
+    """B4: Play movie, Resume and Start over store "movie"; the home page's
+    Disc menu stores "menu"."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_menu()
+    assert win._settings.last_start == "menu"
+    win._go_home()
+    win._on_play()
+    assert win._settings.last_start == "movie"
+    win._go_home()
+    win._on_start_over()
+    assert win._settings.last_start == "movie"
+    # The choice is written to the settings file.
+    assert json.loads((paths.settings_file()).read_text())["last_start"] == "movie"
+
+
+def test_go_home_parks_a_prepared_drive_disc(qtbot: QtBot, tmp_path: Path) -> None:
+    """B6: going back keeps a drive disc open — it parks instead of
+    stopping."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_play()
+    win._go_home()
+    assert player.called("park")
+    assert not player.called("stop")
+    assert win._stack.currentIndex() == 0
+
+
+def test_go_home_stops_a_folder_disc(qtbot: QtBot, tmp_path: Path) -> None:
+    """B6: a folder disc is stopped as before."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._go_home()
+    assert player.called("stop")
+    assert not player.called("park")
+
+
+def test_go_home_stops_a_menu_playback(qtbot: QtBot, tmp_path: Path) -> None:
+    """B6: a playback started with the menu is stopped, not parked."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_menu()
+    win._go_home()
+    assert player.called("stop")
+    assert not player.called("park")
+
+
+def test_go_home_stops_when_the_setting_is_off(qtbot: QtBot, tmp_path: Path) -> None:
+    """B6/B9: with the setting off, going back stops as before."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.prepare_discs = False
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_play()
+    win._go_home()
+    assert player.called("stop")
+    assert not player.called("park")
+
+
+def test_disc_removed_stops_the_player(qtbot: QtBot, tmp_path: Path) -> None:
+    """B7: the disc is removed, so whatever is prepared for it is let go."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    player.calls.clear()
+    mon.disc_removed.emit("F:")  # another drive: nothing happens
+    assert not player.called("stop")
+    mon.disc_removed.emit("E:")
+    assert player.called("stop")
+
+
+def test_a_disc_swap_lets_go_of_the_old_and_prepares_the_new(qtbot: QtBot, tmp_path: Path) -> None:
+    """B7 and the spec's disc-swap case: a disc is removed and a new one
+    takes its place. The old prepared disc is let go (stop) and the new one
+    is prepared."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc(device="E:", disc_id="old"))
+    assert ("prepare_disc", ("E:", "longest")) in player.calls
+    mon.disc_removed.emit("E:")  # the old disc is gone
+    assert player.called("stop")
+    player.calls.clear()
+    mon.disc_ready.emit(make_drive_disc(device="E:", disc_id="new"))
+    assert ("prepare_disc", ("E:", "longest")) in player.calls
+
+
+def test_scanning_another_source_stops_the_player(qtbot: QtBot, tmp_path: Path) -> None:
+    """B7: another source is scanned, so a parked disc is let go."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    player.calls.clear()
+    win.scan("F:\\")
+    assert player.called("stop")
+    assert mon.scan_requests == ["F:\\"]
+
+
+def test_turning_the_setting_off_stops_the_player(qtbot: QtBot, tmp_path: Path) -> None:
+    """B7: when the setting is turned off, the prepared disc is let go."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    player.calls.clear()
+    win._on_prepare_discs_changed(False)
+    assert player.called("stop")
+    player.calls.clear()
+    win._on_prepare_discs_changed(True)  # turning it on lets go of nothing
+    assert not player.called("stop")
+
+
+def test_the_home_line_follows_the_player(qtbot: QtBot, tmp_path: Path) -> None:
+    """B8: the player's prepared_changed drives the home page's line."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    player.prepared_changed.emit("opening")
+    assert win._home._prepared_line.text() == "Getting the disc ready..."
+    player.prepared_changed.emit("ready")
+    assert win._home._prepared_line.text() == "Ready to play"
+    player.prepared_changed.emit("")
+    assert win._home._prepared_line.text() == ""
+
+
+def test_the_buttons_stay_enabled_in_every_preparation_state(qtbot: QtBot, tmp_path: Path) -> None:
+    """B8: all buttons stay enabled while a disc is prepared."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    for state in ("opening", "ready", ""):
+        player.prepared_changed.emit(state)
+        assert win._home._play_button.isEnabled()
+        assert win._home._menu_button.isEnabled()
+        assert win._home._all_titles_button.isEnabled()
+
+
+def test_the_parked_disc_keeps_every_button_enabled(qtbot: QtBot, tmp_path: Path) -> None:
+    """B6/B8 and the spec's "parked" state: after going home the disc is
+    parked instead of stopped, the home page shows it is ready, and every
+    button — Start over included, which a resume makes visible — stays
+    enabled."""
+    store = ResumeStore(tmp_path / "resume.json")
+    store.record("drive123", 800, 1000.0, 8000.0, "Drive Disc")
+    win, player, mon = make_window(qtbot, tmp_path, resume=store)
+    mon.disc_ready.emit(make_drive_disc())
+    assert not win._home._start_over_button.isHidden()  # the resume shows it
+    win._on_play()  # playback starts on the drive disc
+    win._go_home()  # the disc is parked instead of stopped
+    assert player.called("park")
+    # the parked disc is reported ready; every home button stays enabled
+    player.prepared_changed.emit("ready")
+    assert win._home._prepared_line.text() == "Ready to play"
+    for button in (
+        win._home._play_button,
+        win._home._menu_button,
+        win._home._all_titles_button,
+        win._home._start_over_button,
+    ):
+        assert button.isEnabled()

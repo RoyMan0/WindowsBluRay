@@ -98,6 +98,9 @@ class SettingsDialog(QDialog):
     deinterlace_selected = Signal(str)
     passthrough_changed = Signal(bool)
     brightness_changed = Signal(int)
+    # UPDATE3 B9/B7: turning the background preparation off lets a prepared
+    # disc go at once.
+    prepare_discs_changed = Signal(bool)
 
     QUALITY_ITEMS = (("Auto", "auto"), ("Quality", "quality"), ("Performance", "performance"))
     DEINTERLACE_ITEMS = (("Auto", "auto"), ("On", "yes"), ("Off", "no"))
@@ -159,7 +162,13 @@ class SettingsDialog(QDialog):
         self._start_menu_check.toggled.connect(self._on_start_menu_toggled)
         grid.addWidget(self._start_menu_check, 4, 0, 1, 2)
 
-        grid.setRowStretch(5, 1)
+        # UPDATE3 B9: open the disc in the background when it appears.
+        self._prepare_check = QCheckBox("Get discs ready in the background")
+        self._prepare_check.setChecked(self._settings.prepare_discs)
+        self._prepare_check.toggled.connect(self._on_prepare_toggled)
+        grid.addWidget(self._prepare_check, 5, 0, 1, 2)
+
+        grid.setRowStretch(6, 1)
         return page
 
     def _on_quality_changed(self, _index: int) -> None:
@@ -180,6 +189,10 @@ class SettingsDialog(QDialog):
 
     def _on_start_menu_toggled(self, checked: bool) -> None:
         self._settings.start_with_menu = checked
+
+    def _on_prepare_toggled(self, checked: bool) -> None:
+        self._settings.prepare_discs = checked
+        self.prepare_discs_changed.emit(checked)
 
     # --- audio and subtitles ---------------------------------------------
 

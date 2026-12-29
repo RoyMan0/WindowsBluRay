@@ -132,3 +132,20 @@ def test_calls_record_name_and_args_in_order(player: FakePlayer) -> None:
     assert [call[0] for call in player.calls] == ["attach", "seek_to"]
     assert player.calls[0] == ("attach", (7,))
     assert player.calls[1] == ("seek_to", (1.0,))
+
+
+# --- Phase 24, UPDATE3 Part B -----------------------------------------------
+
+
+def test_prepare_disc_is_recorded(player: FakePlayer) -> None:
+    """B1: FakePlayer records the call."""
+    player.prepare_disc("E:", "longest")
+    assert ("prepare_disc", ("E:", "longest")) in player.calls
+    assert player.called("prepare_disc")
+
+
+def test_park_is_recorded(player: FakePlayer) -> None:
+    """B6: FakePlayer records the call."""
+    player.park()
+    assert ("park", ()) in player.calls
+    assert player.called("park")

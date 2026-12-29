@@ -37,6 +37,10 @@ BDJ_NEEDS_JAVA = "This disc's menu needs Java, which could not be started. Use A
 # FIXES B8: an ISO disc has no titles until the player loads it and the
 # editions arrive; until then the title list explains itself.
 TITLES_PENDING_MESSAGE = "Titles appear after you start playback"
+# UPDATE3 B8: the secondary line below the buttons tells the user when a
+# disc is being opened in the background and when it is ready.
+PREPARING_MESSAGE = "Getting the disc ready..."
+PREPARED_MESSAGE = "Ready to play"
 
 
 class HomePage(QWidget):
@@ -171,6 +175,12 @@ class HomePage(QWidget):
         secondary.addStretch(1)
         glayout.addLayout(secondary)
 
+        # UPDATE3 B8: the preparation line sits below the buttons. It is
+        # never hidden, so it keeps its height when empty and nothing jumps.
+        self._prepared_line = QLabel()
+        self._prepared_line.setProperty("role", "secondary")
+        glayout.addWidget(self._prepared_line)
+
         self._bdj_message = QLabel(BDJ_NEEDS_JAVA)
         self._bdj_message.setProperty("role", "secondary")
         self._bdj_message.setWordWrap(True)
@@ -234,6 +244,19 @@ class HomePage(QWidget):
     def set_resume(self, position: float | None) -> None:
         self._resume_position = position
         self._refresh()
+
+    def set_prepared(self, state: str) -> None:
+        """UPDATE3 B8: the secondary line below the buttons. ``"opening"``
+        and ``"ready"`` show their message; anything else shows nothing.
+        The line is never hidden, so it keeps its height and nothing jumps.
+        All buttons stay enabled in every state."""
+        if state == "opening":
+            text = PREPARING_MESSAGE
+        elif state == "ready":
+            text = PREPARED_MESSAGE
+        else:
+            text = ""
+        self._prepared_line.setText(text)
 
     def set_drives(self, drives: list[str], selected: str | None = None) -> None:
         """Fill the drive picker and select ``selected`` when it is listed.

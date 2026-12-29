@@ -328,3 +328,23 @@ def test_disc_support_capitalises_the_key_file_row(dialog: SettingsDialog) -> No
     texts = [widget.text() for widget in dialog.findChildren(QLabel)]
     assert any(text.startswith("Key file:") for text in texts)
     assert not any(text.startswith("key file:") for text in texts)
+
+
+# --- Phase 24, UPDATE3 B9: the background preparation setting ---------------
+
+
+def test_the_prepare_checkbox_writes_the_setting_and_emits(dialog: SettingsDialog) -> None:
+    """B9: "Get discs ready in the background" is on the Playback tab,
+    writes the setting and fires its signal, so the main window can let a
+    prepared disc go at once."""
+    seen: list[bool] = []
+    dialog.prepare_discs_changed.connect(seen.append)
+    assert dialog._settings.prepare_discs is True  # the default is on
+    assert dialog._prepare_check.isChecked()
+    assert dialog._prepare_check.text() == "Get discs ready in the background"
+    dialog._prepare_check.setChecked(False)
+    assert dialog._settings.prepare_discs is False
+    assert seen == [False]
+    dialog._prepare_check.setChecked(True)
+    assert dialog._settings.prepare_discs is True
+    assert seen == [False, True]

@@ -15,7 +15,10 @@ battery state. Phase 20 reads the home page's Java state from the runtime
 and gives the shutdown a watchdog: a hung Java stop ends the process after
 eight seconds instead of holding it. Phase 23 (UPDATE3 A5) hides the window
 during the shutdown, before the player is stopped, so the close looks
-immediate while a disc opens.
+immediate while a disc opens. Phase 24 (UPDATE3 Part B) prepares a drive
+disc in the background when a scan puts it on the home page, takes the
+prepared disc over when the expected button is pressed, and parks it —
+paused and open — when the user goes back.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ from PySide6.QtWidgets import (
 
 from windowsbluray import runtime, winapi
 from windowsbluray.disc.drives import DriveMonitor
-from windowsbluray.disc.models import DiscInfo, SourceKind, Title
+from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player import options as mpv_options
 from windowsbluray.player.audio_choice import better_audio_track
 from windowsbluray.player.base import Edition, PlayerBase, is_disc_menu
@@ -307,6 +310,9 @@ class MainWindow(QMainWindow):
         self._player.ended.connect(self._on_ended)
         self._player.failed.connect(video.show_error)
         self._player.failed.connect(self._on_playback_failed)
+        # UPDATE3 B8: the one signal the player sends while a prepared disc
+        # is quiet drives the home page's secondary line.
+        self._player.prepared_changed.connect(self._home.set_prepared)
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -405,6 +411,9 @@ class MainWindow(QMainWindow):
         # saved under the new disc's id. Leave playback properly first.
         if self._stack.currentWidget() is self._video:
             self._go_home()
+        # UPDATE3 B7: another source is scanned, so whatever is open — a
+        # parked disc from a previous scan included — is let go.
+        self._player.stop()
         self._home.set_scanning(True)
         self._scanning_path = path
         self._monitor.request_scan(path)
@@ -417,6 +426,7 @@ class MainWindow(QMainWindow):
         self._refresh_drive_picker()  # FIXES C4: selection matches the disc
         entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
         self._home.set_resume(entry.position if entry is not None else None)
+        self._maybe_prepare()  # UPDATE3 B4: open the disc in the background
 
     def _on_disc_ready(self, info: DiscInfo) -> None:
         self._scanning_path = None  # UPDATE2 B3: the pending scan is over
@@ -460,6 +470,10 @@ class MainWindow(QMainWindow):
         if self._disc is not None and _same_root(self._disc.device, drive):
             self._disc = None
             self._home.set_disc(None)
+            # UPDATE3 B7: the disc is gone, so a prepared file for it is
+            # let go. An ejected disc can make the prepared file fail; that
+            # is not an error for the user (UPDATE3 A3 keeps it quiet).
+            self._player.stop()
         self._refresh_drive_picker()
 
     def _on_drive_selected(self, drive: str) -> None:
@@ -482,11 +496,9 @@ class MainWindow(QMainWindow):
         if info is None:
             return
         self._show_video()
-        if not self._player_attached:
-            # The player is created once, on first playback, with the surface's
-            # window handle, and is never reparented afterwards (section 8.3).
-            self._player.attach(self._video.surface.winId())
-            self._player_attached = True
+        # UPDATE3 B4: the player is created here or already exists, because
+        # the background preparation may have attached it earlier.
+        self._ensure_player()
         self._subs_applied = False  # "subtitles on by default" is once per session
         # UPDATE2 A1/A3: a new playback remembers its target and starts the
         # automatic audio choice over.
@@ -500,6 +512,19 @@ class MainWindow(QMainWindow):
         self._monitor.set_playing(True)
         self._resume_timer.start()
 
+    def _ensure_player(self) -> None:
+        """Create the player's mpv instance once, with the video surface's
+        window handle (UPDATE3 B4). The player is created before the first
+        Play now, because a disc is prepared in the background. It raises
+        when libmpv cannot be created; the preparation path catches that
+        and prepares nothing, and Play tries again here."""
+        if self._player_attached:
+            return
+        # The player is created once, on first use, with the surface's
+        # window handle, and is never reparented afterwards (section 8.3).
+        self._player.attach(self._video.surface.winId())
+        self._player_attached = True
+
     def _show_video(self) -> None:
         assert self._disc is not None
         self._stack.setCurrentWidget(self._video)
@@ -508,17 +533,74 @@ class MainWindow(QMainWindow):
         self._video.sync_overlays()
 
     def _go_home(self) -> None:
-        """Leave the playback screen: save the position, stop and show home."""
+        """Leave the playback screen: save the position, let the player rest
+        and show home. UPDATE3 B6: a drive disc with the setting on, played
+        without the menu, stays open — paused and quiet — so the next press
+        takes it over; every other case stops as before."""
         if self._stack.currentWidget() is not self._video:
             return
         self._save_progress()
         self._resume_timer.stop()
-        self._player.stop()
+        if self._can_park():
+            self._player.park()
+        else:
+            self._player.stop()
         self._monitor.set_playing(False)
         self._video.stop_playback()
         self._stack.setCurrentWidget(self._home)
         winapi.keep_awake(False)  # FIXES C2: leaving playback releases it
         self._refresh_home_resume()
+
+    def _can_park(self) -> bool:
+        """UPDATE3 B6: whether the resting player keeps the disc open."""
+        if self._disc is None or self._disc.kind is not SourceKind.DRIVE:
+            return False
+        if not self._settings.prepare_discs:
+            return False
+        return self._play_target != "menu"
+
+    def _maybe_prepare(self) -> None:
+        """UPDATE3 B4: open the disc in the background once a scan has put
+        it on the home page. Only for a drive disc, only with the setting
+        on, and only while the home page is shown. Preparing never calls
+        ``keep_awake``, never pauses drive detection and never leaves the
+        home page."""
+        info = self._disc
+        if info is None or info.kind is not SourceKind.DRIVE:
+            return
+        if not self._settings.prepare_discs:
+            return
+        if self._stack.currentWidget() is not self._home:
+            return
+        target = self._prepare_target(info)
+        if target is None:
+            return
+        try:
+            self._ensure_player()
+        except Exception:
+            # UPDATE3 B4: a player that cannot be created prepares nothing;
+            # Play tries again.
+            log.warning("the player could not be created; the disc is not prepared", exc_info=True)
+            return
+        self._player.prepare_disc(info.device, target)
+
+    def _prepare_target(self, info: DiscInfo) -> str | None:
+        """UPDATE3 B4: the target the user is expected to press next, or
+        None when nothing should be prepared. A Java menu is never prepared
+        — it would run its program behind the user's back."""
+        if self._settings.last_start == "menu" or self._settings.start_with_menu:
+            if info.menu is MenuKind.HDMV:
+                return "menu"
+            return None
+        entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
+        if entry is not None:
+            return f"mpls/{entry.playlist:05d}"
+        return "longest"
+
+    def _on_prepare_discs_changed(self, enabled: bool) -> None:
+        """UPDATE3 B7: turning the setting off lets go of a prepared disc."""
+        if not enabled:
+            self._player.stop()
 
     def _refresh_home_resume(self) -> None:
         """Show the saved position on the home page, if there is one."""
@@ -662,6 +744,9 @@ class MainWindow(QMainWindow):
         dialog.deinterlace_selected.connect(self._on_deinterlace_selected)
         dialog.passthrough_changed.connect(self._on_passthrough_changed)
         dialog.brightness_changed.connect(self._on_brightness_selected)
+        # UPDATE3 B7: turning the background preparation off lets a prepared
+        # disc go at once.
+        dialog.prepare_discs_changed.connect(self._on_prepare_discs_changed)
         dialog.finished.connect(lambda _result: save_settings(self._settings))
         self._settings_dialog = dialog
         dialog.show()
@@ -801,6 +886,8 @@ class MainWindow(QMainWindow):
         info = self._disc
         if info is None:
             return
+        # UPDATE3 B4: the next disc is expected to start with the movie.
+        self._remember_last_start("movie")
         resumed = self._resume.resume(info.disc_id) if self._settings.resume_enabled else None
         if resumed is not None:
             target, start = resumed
@@ -811,10 +898,21 @@ class MainWindow(QMainWindow):
         self._play(target, start)
 
     def _on_start_over(self) -> None:
+        # UPDATE3 B4: start over is a movie start too.
+        self._remember_last_start("movie")
         self._play("longest", 0.0)
 
     def _on_menu(self) -> None:
+        # UPDATE3 B4: the home page's Disc menu expects the menu next.
+        self._remember_last_start("menu")
         self._play("menu", 0.0)
+
+    def _remember_last_start(self, what: str) -> None:
+        """UPDATE3 B4: remember what the user pressed, so the next disc is
+        prepared for the same button."""
+        if self._settings.last_start != what:
+            self._settings.last_start = what
+            save_settings(self._settings)
 
     def _on_title(self, title: Title) -> None:
         self._play(f"mpls/{title.playlist:05d}", 0.0)

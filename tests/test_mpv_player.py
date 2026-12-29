@@ -962,3 +962,575 @@ def test_disc_menu_while_opening(player: MpvPlayer, qapp: QApplication) -> None:
     assert not player._quiet
     player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
     assert loaded == [True]
+
+
+# --- UPDATE3 Part B: open the disc in the background (phase 24) -------------
+
+
+def all_signal_names() -> list[str]:
+    """Every public signal of the player, for the "one signal while quiet"
+    check of UPDATE3 B8."""
+    return [
+        "position_changed",
+        "duration_changed",
+        "paused_changed",
+        "tracks_changed",
+        "chapters_changed",
+        "editions_changed",
+        "menu_active_changed",
+        "video_info_changed",
+        "buffering_changed",
+        "volume_changed",
+        "muted_changed",
+        "file_loaded",
+        "ended",
+        "failed",
+        "log_line",
+        "prepared_changed",
+    ]
+
+
+def spy_all(player: MpvPlayer) -> dict[str, list]:
+    """Connect a list to every public signal and collect what arrives."""
+    seen: dict[str, list] = {name: [] for name in all_signal_names()}
+    for name in all_signal_names():
+        getattr(player, name).connect(lambda *_args, _name=name: seen[_name].append(_args))
+    return seen
+
+
+def test_prepare_disc_opens_paused_and_quiet(player: MpvPlayer) -> None:
+    """B1: the disc opens as load_disc does, but paused and quiet, and the
+    session is remembered."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    loaded_files: list[bool] = []
+    player.file_loaded.connect(lambda: loaded_files.append(True))
+    player.prepare_disc("E:", "longest")
+    assert player._file_state == "opening"
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert player._m.properties["pause"] == "yes"  # B1: paused
+    assert player._quiet  # B1: quiet
+    assert player._prepared
+    assert player._session == ("E:", "longest", ("", "", True, ""))  # B1/B5
+    assert states == ["opening"]  # B8: the home page learns
+    assert loaded_files == []  # the user sees nothing yet
+
+
+def test_prepare_disc_does_nothing_for_the_same_open_disc(player: MpvPlayer) -> None:
+    """B1: a file open for the same device and target is not opened again."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    before = list(player._m.loaded)
+    player.prepare_disc("E:", "longest")
+    assert player._m.loaded == before
+    player.prepare_disc("e:\\", "longest")  # the same drive, written differently
+    assert player._m.loaded == before
+
+
+def test_prepare_disc_never_replaces_a_waiting_load(player: MpvPlayer) -> None:
+    """B1: the slot is used like A2's, but a waiting load_disc — the user's
+    own request — is never replaced."""
+    player.load_disc("E:", "longest")  # opening
+    player.load_disc("F:", "mpls/00800")  # the user's request waits
+    player.prepare_disc("G:", "longest")
+    assert player._pending == ("load", "F:", "mpls/00800", 0.0)
+
+
+def test_prepare_disc_in_opening_waits_and_runs_afterwards(player: MpvPlayer, qapp) -> None:
+    """B1: in any other state than idle the request uses the slot; when the
+    old file is gone the prepare runs."""
+    player.load_disc("E:", "longest")  # a user load is opening
+    player.prepare_disc("F:", "longest")  # waits in the slot
+    assert player._pending[0] == "prepare"
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]  # the old file makes room
+    assert player._file_state == "closing"
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://longest"  # the prepare of F ran
+    assert player._m.properties["bluray-device"] == "F:"
+    assert player._m.properties["pause"] == "yes"
+    assert player._quiet
+    assert player._file_state == "opening"
+
+
+def test_prepare_disc_in_idle_runs_at_once(player: MpvPlayer) -> None:
+    """B1: in idle the prepare runs at once, like a load in idle."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.EOF)
+    )
+    assert player._file_state == "idle"
+    player.prepare_disc("F:", "menu")
+    assert player._file_state == "opening"
+    assert player._m.loaded[-1][0] == "bd://menu"
+    assert player._quiet
+
+
+def test_preparing_a_different_disc_replaces_the_prepared_one(player: MpvPlayer, qapp) -> None:
+    """B1/B7 and the spec's disc-swap case: a second disc is prepared while
+    the first one is open and prepared. The first is let go — it is stopped
+    and no longer prepared — and the second opens in its place."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.prepare_disc("E:", "longest")  # the first disc is prepared
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._file_state == "open"
+    assert player._prepared
+    player.prepare_disc("F:", "longest")  # a disc swap: F replaces E
+    assert not player._prepared  # the first disc is let go
+    assert player._m.commands == [("stop",)]  # the first disc is stopped
+    assert player._file_state == "closing"
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://longest"  # the second disc opened
+    assert player._m.properties["bluray-device"] == "F:"
+    assert player._m.properties["pause"] == "yes"  # prepared, so paused
+    assert player._quiet
+    assert player._prepared  # the second disc is now the prepared one
+    assert states[-1] == "opening"  # the home page learns of the new opening
+
+
+# --- B2: load_disc takes over a prepared disc -------------------------------
+
+
+def test_load_disc_takes_over_a_prepared_disc(player: MpvPlayer, qapp) -> None:
+    """B2/B3: the prepared disc of the same device, settings and target is
+    taken over — no stop, no second loadfile — and the page is refilled."""
+    loaded: list[bool] = []
+    player.file_loaded.connect(lambda: loaded.append(True))
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._file_state == "open"
+    assert player._quiet  # still the prepared, hidden disc
+    player.load_disc("E:", "longest", 0.0)
+    assert player._m.commands == []  # B2: no stop was sent
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]  # no reload
+    assert not player._quiet  # B3 step 1: the file is the user's now
+    assert player._m.properties["pause"] == "no"  # B3 step 4
+    assert loaded == [True]  # B3: file_loaded, and only now
+    assert player._file_state == "open"
+
+
+def test_takeover_ignores_drive_letter_case_and_trailing_slash(player: MpvPlayer) -> None:
+    """B2: ``E:`` and ``e:\\`` are the same drive."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("e:\\", "longest")
+    assert player._m.commands == []
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+
+
+def test_takeover_of_a_playlist_that_is_the_playing_one(player: MpvPlayer, qapp) -> None:
+    """B2: the session's target is not ``menu``, the request is
+    ``mpls/NNNNN`` and that number is the session's ``current_playlist()``."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
+    player._m.change("current-edition", 0)
+    assert player.current_playlist() == 800
+    player.load_disc("E:", "mpls/00800", 0.0)
+    assert player._m.commands == []  # taken over
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+
+
+def test_load_disc_another_disc_reopens(player: MpvPlayer, qapp, caplog) -> None:
+    """B2/B10: another disc does not fit; the prepared one is stopped and
+    the new one loads the normal way."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("F:", "longest")
+    assert player._m.commands == [("stop",)]
+    assert player._file_state == "closing"
+    assert "the prepared disc does not fit (another disc), opening again" in [
+        record.getMessage() for record in caplog.records
+    ]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert not player._quiet  # the user's load is not quiet
+
+
+def test_menu_request_needs_a_reopening(player: MpvPlayer, qapp, caplog) -> None:
+    """B2 fact: a disc opened with ``bd://longest`` cannot switch to the
+    menu later; the menu request reopens the disc."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "menu")
+    assert "the prepared disc does not fit (menu requested), opening again" in [
+        record.getMessage() for record in caplog.records
+    ]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://menu"
+
+
+def test_load_disc_during_the_opening_is_decided_at_file_loaded(player: MpvPlayer, qapp) -> None:
+    """B2: a load that arrives while a session is being prepared is stored
+    and decided when FILE_LOADED arrives — here it fits, so it takes over."""
+    loaded: list[bool] = []
+    player.file_loaded.connect(lambda: loaded.append(True))
+    player.prepare_disc("E:", "longest")  # opening
+    player.load_disc("E:", "longest", 0.0)  # arrives during the opening
+    assert player._pending == ("load", "E:", "longest", 0.0)
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == []  # taken over, not stopped
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+    assert not player._quiet
+    assert loaded == [True]
+
+
+def test_load_disc_that_does_not_fit_at_file_loaded_reopens(player: MpvPlayer, qapp) -> None:
+    """B2: the request decided at FILE_LOADED does not fit; the normal
+    stop-and-load runs."""
+    player.prepare_disc("E:", "longest")
+    player.load_disc("E:", "menu")  # does not fit: the menu needs a reopening
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://menu"
+
+
+# --- B3: what taking over does ----------------------------------------------
+
+
+def test_takeover_seeks_to_the_resume_position(player: MpvPlayer) -> None:
+    """B3: for a target other than ``menu``, the position is seeked when it
+    differs by more than a second."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("time-pos", 5000.0)
+    positions: list[float] = []
+    player.position_changed.connect(positions.append)
+    player.load_disc("E:", "longest", 3730.0)
+    assert ("seek", 3730.0, "absolute") in player._m.commands
+    assert player.snapshot()["position"] == 3730.0
+    assert positions == [3730.0]  # B3: the position is re-emitted
+
+
+def test_takeover_does_not_seek_within_a_second(player: MpvPlayer) -> None:
+    """B3: a position within one second of the start is left alone."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("time-pos", 100.5)
+    player.load_disc("E:", "longest", 100.0)
+    assert not [command for command in player._m.commands if command[0] == "seek"]
+
+
+def test_takeover_keeps_a_subtitle_track_the_user_chose(player: MpvPlayer) -> None:
+    """B3: setting ``sid`` must not undo a track that is already right."""
+    player.load_disc("E:", "longest")  # a user playback, parked later
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.set_subtitle(5)
+    player.park()
+    player.load_disc("E:", "longest", 0.0)
+    assert player._m.properties["sid"] == 5  # the choice stayed
+
+
+def test_takeover_sets_subtitles_as_load_disc_does(player: MpvPlayer) -> None:
+    """B3: without a chosen track, ``sid`` follows the load_disc rule."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("E:", "longest", 0.0)
+    assert player._m.properties["sid"] == "no"  # subtitles are off by default
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    player._settings.subtitles_on = True
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("E:", "longest", 0.0)
+    assert player._m.properties["sid"] == "auto"
+
+
+def test_takeover_menu_target_sets_sid_auto(player: MpvPlayer) -> None:
+    """B3/UPDATE2 A1: a menu target keeps sid auto."""
+    player.prepare_disc("E:", "menu")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("E:", "menu", 0.0)
+    assert player._m.properties["sid"] == "auto"
+
+
+def test_takeover_reemits_the_cached_state(player: MpvPlayer) -> None:
+    """B3: the page was reset while the disc waited, so the cached state is
+    emitted again — editions, tracks, chapters, duration, video information,
+    menu active, paused (False) and position — and file_loaded last."""
+    order: list[str] = []
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
+    player._m.change("track-list", [{"id": 1, "type": "video"}])
+    player._m.change("chapter-list", [{"time": 0.0}, {"time": 60.0}])
+    player._m.change("duration", 6730.0)
+    player._m.change("disc-menu-active", False)
+    for name in all_signal_names():
+        getattr(player, name).connect(lambda *_args, _name=name: order.append(_name))
+    player.load_disc("E:", "longest", 0.0)
+    assert order == [
+        "editions_changed",
+        "tracks_changed",
+        "chapters_changed",
+        "duration_changed",
+        "video_info_changed",
+        "menu_active_changed",
+        "paused_changed",
+        "position_changed",
+        "prepared_changed",
+        "file_loaded",
+    ]
+    assert player._state["tracks"] == [{"id": 1, "type": "video"}]
+    assert player._chapters == [{"time": 0.0}, {"time": 60.0}]
+
+
+# --- B5: the settings ---------------------------------------------------------
+
+
+def test_alang_and_slang_are_set_before_every_loadfile(player: MpvPlayer) -> None:
+    """B5: the player is created before the first Play now, so a language
+    changed on the home page must still count."""
+    player._settings.audio_language = "eng"
+    player._settings.subtitle_language = "ger"
+    player.load_disc("E:", "longest")
+    operations = player._m.operations
+    load_at = operations.index("loadfile:bd://longest")
+    assert "set:alang" in operations[:load_at]
+    assert "set:slang" in operations[:load_at]
+    assert player._m.properties["alang"] == "eng"
+    assert player._m.properties["slang"] == "ger"
+
+
+def test_alang_and_slang_are_set_before_a_prepared_loadfile(player: MpvPlayer) -> None:
+    """B5: the prepared loadfile carries the languages too."""
+    player._settings.audio_language = "fre"
+    player.prepare_disc("E:", "longest")
+    operations = player._m.operations
+    load_at = operations.index("loadfile:bd://longest")
+    assert "set:alang" in operations[:load_at]
+    assert "set:slang" in operations[:load_at]
+    assert player._m.properties["alang"] == "fre"
+
+
+def test_changed_settings_prevent_the_takeover(player: MpvPlayer, qapp, caplog) -> None:
+    """B5: if any of the four settings changed, the prepared disc is not
+    taken over."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._settings.hardware_decoding = False
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "longest")
+    assert "the prepared disc does not fit (changed settings), opening again" in [
+        record.getMessage() for record in caplog.records
+    ]
+    assert player._m.commands == [("stop",)]
+
+
+# --- B6: going back keeps the disc open --------------------------------------
+
+
+def test_park_in_open_pauses_and_keeps_the_session(player: MpvPlayer, qapp: QApplication) -> None:
+    """B6: in open the file pauses and goes quiet; the session stays."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert states == ["opening", "ready"]
+    player.park()
+    assert player._m.properties["pause"] == "yes"
+    assert player._quiet
+    assert player._session == ("E:", "longest", ("", "", True, ""))
+    assert states == ["opening", "ready", "ready"]  # park says ready again
+    # The next press takes the parked disc over.
+    player.load_disc("E:", "longest", 0.0)
+    assert player._m.commands == []
+    assert player._m.properties["pause"] == "no"
+    assert not player._quiet
+
+
+def test_park_in_opening_lets_the_opening_go_on_as_prepared(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
+    """B6: in opening the slot is emptied, the file pauses and goes quiet,
+    and the opening goes on as a prepared one."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.load_disc("E:", "longest")  # a user load is opening
+    player.load_disc("E:", "menu")  # a waiting request...
+    player.park()  # ...is dropped by the park
+    assert player._pending is None
+    assert player._m.properties["pause"] == "yes"
+    assert player._quiet
+    assert player._prepared
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._file_state == "open"
+    assert states == ["opening", "ready"]  # B8: the prepared disc is ready
+
+
+def test_park_after_the_movie_ended_stops_and_nothing_is_prepared(player: MpvPlayer, qapp) -> None:
+    """B6: after the movie has ended, nothing is prepared again."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    ended: list[bool] = []
+    player.ended.connect(lambda: ended.append(True))
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.EOF)
+    )
+    assert ended == [True]
+    assert player._file_state == "idle"
+    assert player._session is None  # the session ended with the file
+    player.park()  # falls back to stop, which does nothing in idle
+    assert player._m.loaded[-1][0] == "bd://longest"  # no new loadfile
+    player.load_disc("E:", "longest")  # a fresh load, not a takeover
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert player._file_state == "opening"
+    assert not player._prepared
+
+
+# --- B7: letting go -----------------------------------------------------------
+
+
+def test_stop_clears_the_prepared_line(player: MpvPlayer, qapp: QApplication) -> None:
+    """B7/B8: a prepared disc that is let go clears the home page's line."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    player.stop()
+    assert states == ["opening", "ready", ""]
+
+
+def test_stop_while_the_prepared_disc_is_still_opening(player: MpvPlayer, qapp) -> None:
+    """B7: an eject while the prepared disc is still opening (before the
+    file loads) lets it go — the line clears, the stop waits for the opening
+    to end, and the disc is never left prepared."""
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.prepare_disc("E:", "longest")  # opening
+    assert player._prepared
+    player.stop()  # still opening
+    assert states == ["opening", ""]  # the line cleared
+    assert not player._prepared
+    assert player._pending == ("stop",)
+    # the opening ends first, then the queued stop runs
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert not player._prepared
+    assert player._session is None
+
+
+def test_a_prepared_file_that_fails_after_an_eject_is_not_an_error(
+    player: MpvPlayer, caplog
+) -> None:
+    """B7: an ejected disc can make a prepared file fail; that is not an
+    error for the user — one quiet warning, the line clears, no error
+    screen."""
+    failed: list[str] = []
+    player.failed.connect(failed.append)
+    states: list[str] = []
+    player.prepared_changed.connect(states.append)
+    player.prepare_disc("E:", "longest")
+    player._m.emit_log("error", "bdav://", "the disc is gone")
+    with caplog.at_level(logging.WARNING, logger="windowsbluray.player.mpv_player"):
+        player._m.fire_event(
+            mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.ERROR)
+        )
+    assert failed == []  # no error screen
+    assert states == ["opening", ""]  # the line cleared
+    assert player._file_state == "idle"
+    assert player._session is None
+
+
+def test_a_disc_inserted_while_the_old_one_opens_is_prepared_afterwards(
+    player: MpvPlayer, qapp
+) -> None:
+    """B7: a disc inserted while the old one is still opening is prepared
+    afterwards."""
+    player.load_disc("E:", "longest")  # the old disc is opening
+    player.stop()  # it was removed
+    player.prepare_disc("F:", "longest")  # the new disc is prepared afterwards
+    assert player._pending == ("prepare", "F:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert player._m.properties["bluray-device"] == "F:"
+    assert player._quiet
+    assert player._prepared
+
+
+# --- B8: tell the user --------------------------------------------------------
+
+
+def test_prepared_changed_is_the_only_signal_while_quiet(player: MpvPlayer, qapp) -> None:
+    """B8: while a prepared disc is quiet, prepared_changed is the one
+    signal that is sent."""
+    seen = spy_all(player)
+    player.prepare_disc("E:", "longest")
+    assert seen["prepared_changed"] == [(("opening"),)]
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert seen["prepared_changed"] == [("opening",), ("ready",)]
+    for name, emissions in seen.items():
+        if name != "prepared_changed":
+            assert emissions == [], name
+
+
+# --- B10: log it --------------------------------------------------------------
+
+
+def test_the_four_log_lines(player: MpvPlayer, qapp, caplog) -> None:
+    """B10: the four INFO lines, seconds to one decimal."""
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.prepare_disc("E:", "longest")
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+        qapp.processEvents()
+        player.load_disc("E:", "longest", 0.0)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "preparing E: (longest)" in messages
+    assert any(re.fullmatch(r"disc prepared in \d+\.\d s", message) for message in messages)
+    assert "using the prepared disc" in messages
+    assert not any("does not fit" in message for message in messages)
+
+
+def test_the_does_not_fit_log_line(player: MpvPlayer, caplog) -> None:
+    """B10: the reason in brackets names why the prepared disc does not
+    fit."""
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
+    player._m.change("current-edition", 0)
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "mpls/00271")  # the playing one is 00800
+    assert "the prepared disc does not fit (a different target), opening again" in [
+        record.getMessage() for record in caplog.records
+    ]

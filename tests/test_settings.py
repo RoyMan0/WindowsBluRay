@@ -156,3 +156,53 @@ def test_default_path_uses_the_data_dir(tmp_path: Path, monkeypatch: pytest.Monk
     settings.volume = 33
     assert save(settings) is True
     assert load().volume == 33
+
+
+# --- Phase 24, UPDATE3 B4/B9: the preparation fields ------------------------
+
+
+def test_the_phase_24_fields_have_their_defaults() -> None:
+    """B4/B9: the disc is prepared by default, and the movie is the
+    expected press."""
+    settings = Settings()
+    assert settings.prepare_discs is True
+    assert settings.last_start == "movie"
+
+
+def test_prepare_discs_and_last_start_round_trip(tmp_path: Path) -> None:
+    target = tmp_path / "settings.json"
+    settings = Settings()
+    settings.prepare_discs = False
+    settings.last_start = "menu"
+    assert save(settings, target) is True
+    loaded = load(target)
+    assert loaded.prepare_discs is False
+    assert loaded.last_start == "menu"
+
+
+def test_last_start_accepts_the_two_presses(tmp_path: Path) -> None:
+    """B4: the expected press is the movie or the disc menu."""
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({"last_start": "menu"}))
+    assert load(target).last_start == "menu"
+
+
+@pytest.mark.parametrize(
+    ("key", "bad", "default"),
+    [
+        ("prepare_discs", "yes", True),
+        ("prepare_discs", 1, True),
+        ("prepare_discs", None, True),
+        ("last_start", "turbo", "movie"),
+        ("last_start", 3, "movie"),
+    ],
+)
+def test_invalid_phase_24_values_are_replaced(
+    tmp_path: Path, key: str, bad: object, default: object
+) -> None:
+    """B4/B9: an invalid value is replaced with the default, field by
+    field."""
+    target = tmp_path / "settings.json"
+    target.write_text(json.dumps({key: bad}))
+    loaded = load(target)
+    assert getattr(loaded, key) == default, key

@@ -38,6 +38,10 @@ class Settings:
     subtitle_language: str = ""
     subtitles_on: bool = False
     start_with_menu: bool = False
+    # UPDATE3 B4/B9: the disc is opened in the background when it appears,
+    # and ``last_start`` is what the user is expected to press next.
+    prepare_discs: bool = True
+    last_start: str = "movie"
     resume_enabled: bool = True
     key_file: str = ""
     hdr_hint_shown: bool = False
@@ -63,6 +67,9 @@ def _valid(field_name: str, value: object) -> bool:
         return value in QUALITY_VALUES
     if field_name == "deinterlace":
         return value in DEINTERLACE_VALUES
+    if field_name == "last_start":
+        # UPDATE3 B4: the expected press is the movie or the disc menu.
+        return value in ("movie", "menu")
     return True
 
 
