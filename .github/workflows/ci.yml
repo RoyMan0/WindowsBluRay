@@ -46,13 +46,22 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Fetch libmpv
         run: python tools/fetch_libmpv.py
+      - name: Fetch the Java files
+        # UPDATE2.md Part C: the JAR build reads the libbluray version from
+        # the DLL, so it runs right after the libmpv fetch. GitHub's Windows
+        # runners carry Java 17 and set JAVA_HOME_17_X64; if it is ever
+        # missing, the script stops with a clear error.
+        run: python tools/fetch_java.py
       - name: Build the one-folder bundle
         run: python -m PyInstaller WindowsBluRay.spec
       - name: Place the runtime files beside the exe
         # PyInstaller puts everything under _internal; the app needs libmpv
-        # beside the exe (see the comment in WindowsBluRay.spec).
+        # and the Java files beside the exe (see the comment in
+        # WindowsBluRay.spec).
         run: |
           Copy-Item vendor\libmpv-2.dll dist\WindowsBluRay\
+          Copy-Item vendor\java dist\WindowsBluRay\java -Recurse
+          Copy-Item vendor\bdj dist\WindowsBluRay\bdj -Recurse
           Copy-Item LICENSE, THIRD_PARTY.md, README.md dist\WindowsBluRay\
           Get-ChildItem dist\WindowsBluRay | Select-Object -ExpandProperty Name
       - name: Run the built exe self-test

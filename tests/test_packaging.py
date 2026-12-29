@@ -112,9 +112,34 @@ def test_ci_build_job_runs_the_built_exe_self_test() -> None:
     assert "WindowsBluRay.spec" in text
     assert "Start-Process" in text and "-Wait -PassThru" in text
     assert "--self-test" in text
-    # The four files that must sit beside the exe are copied after COLLECT.
+    # The files that must sit beside the exe are copied after COLLECT.
     assert "Copy-Item vendor\\libmpv-2.dll" in text
     assert "LICENSE, THIRD_PARTY.md, README.md" in text
+
+
+def test_ci_build_job_fetches_java_after_libmpv() -> None:
+    """UPDATE2.md Part C: the build job runs fetch_java.py right after the
+    libmpv fetch, because the JAR build reads the version from the DLL."""
+    text = _ci_text()
+    assert "python tools/fetch_java.py" in text
+    assert text.index("python tools/fetch_libmpv.py") < text.index("python tools/fetch_java.py")
+
+
+def test_ci_build_job_copies_java_and_bdj_beside_the_exe() -> None:
+    """UPDATE2.md Part C: the runtime folder and the JAR folder are copied
+    next to the exe with -Recurse, like libmpv."""
+    text = _ci_text()
+    assert "Copy-Item vendor\\java dist\\WindowsBluRay\\java -Recurse" in text
+    assert "Copy-Item vendor\\bdj dist\\WindowsBluRay\\bdj -Recurse" in text
+
+
+def test_the_spec_documents_the_java_layout() -> None:
+    """UPDATE2.md Part C: the spec's header comment lists the two new
+    folders beside the exe."""
+    text = _spec_text()
+    assert "fetch_java" in text
+    assert "vendor\\java" in text
+    assert "vendor\\bdj" in text
 
 
 def test_ci_release_job_is_tag_gated() -> None:
@@ -185,6 +210,30 @@ def test_third_party_license_labels_are_the_corrected_ones() -> None:
     assert "GPL-2.0-or-later OR LGPL-2.1-or-later" in text  # python-mpv
     assert "exception that allows distributing" in text  # PyInstaller
     assert "as built into the bundled libmpv" in text  # FFmpeg
+
+
+def test_third_party_lists_the_java_runtime() -> None:
+    """C4: Eclipse Temurin 17 with its license, source and the exact
+    download address."""
+    text = (_REPO / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    assert "Eclipse Temurin 17" in text
+    assert "GPL-2.0" in text and "Classpath Exception" in text
+    assert "https://github.com/adoptium/jdk17u" in text
+    assert (
+        "https://github.com/adoptium/temurin17-binaries/releases/download/"
+        "jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip" in text
+    )
+
+
+def test_third_party_describes_the_bdj_jar_build() -> None:
+    """C4: the libbluray entry says where the two JAR files come from."""
+    text = (_REPO / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    assert "libbluray-j2se-1.5.2.jar" in text
+    assert "libbluray-awt-j2se-1.5.2.jar" in text
+    assert "tag 1.5.2" in text
+    assert "LGPL-2.1-or-later" in text  # the libbluray source
+    assert "ASM" in text and "BSD-3-Clause" in text
+    assert "contrib/asm/LICENSE.txt" in text
 
 
 def test_windows_testing_covers_every_plan_scenario() -> None:

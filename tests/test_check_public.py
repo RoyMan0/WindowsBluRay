@@ -94,9 +94,17 @@ def test_banned_names() -> None:
         "manual.pdf",
         ".env",
         ".env.local",
+        "libbluray-j2se-1.5.2.jar",
+        "libbluray-awt-j2se-1.5.2.jar",
     )
     for name in banned:
         assert scanner.check_name(Path("folder") / name) is not None, name
+
+
+def test_gitignore_ignores_jars() -> None:
+    # UPDATE2.md Part C: the built JAR files are never committed.
+    lines = (_REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "*.jar" in lines
 
 
 def test_allowed_names() -> None:

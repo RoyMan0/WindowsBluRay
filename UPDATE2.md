@@ -46,7 +46,7 @@ A disc took about a minute to start, with nothing on screen to explain it. Where
 - Nobody publishes these files for 1.5.2. They are built from source. Ant and meson are not needed; `javac` is enough. This was tried and gives the same classes as the official build.
 - Use Java 17. The pinned DLL does not support Java 18 or newer: menus would fail there. Do not "upgrade" it.
 
-- [ ] **C1. `tools/fetch_java.py`**, standard library only, same style as `tools/fetch_libmpv.py`. Two steps.
+- [x] **C1. `tools/fetch_java.py`**, standard library only, same style as `tools/fetch_libmpv.py`. Two steps.
 
   **Step 1, the Java runtime.** Download this file, check the SHA-256, and unpack it with `zipfile`. The archive has one top folder, `jdk-17.0.21.1+2-jre`; its contents go to `vendor/java/`, so that `vendor/java/bin/server/jvm.dll` and `vendor/java/release` exist. Keep the `legal` folder and `NOTICE`.
 
@@ -64,9 +64,9 @@ A disc took about a minute to start, with nothing on screen to explain it. Where
   5. Pack with `zipfile`. Files under `java/awt/` and `sun/` go into the `awt` JAR, except those whose path starts with `java/awt/event/FocusEvent` or `sun/awt/CausedFocusEvent`: leave these out of both. Everything else goes into the main JAR. Each JAR starts with `META-INF/MANIFEST.MF` containing `Manifest-Version: 1.0` and an empty line, with CRLF line ends. Expect 759 classes in the main JAR and 33 in the other. Stop if a JAR has no classes.
 
   Tests use small invented archives and a fake `javac`; they never use the network.
-- [ ] **C2. Continuous integration.** In the `build` job, after "Fetch libmpv", run `python tools/fetch_java.py`. GitHub's Windows runners normally include Java 17 and set `JAVA_HOME_17_X64`, so no extra action is needed. If it is ever missing, the script stops with a clear error. In "Place the runtime files beside the exe", copy `vendor\java` to `dist\WindowsBluRay\java` and `vendor\bdj` to `dist\WindowsBluRay\bdj`, with `-Recurse`. Update the comment in `WindowsBluRay.spec`.
-- [ ] **C3. Never commit them.** Add `*.jar` to `.gitignore`, and `.jar` to the banned endings in `tools/check_public.py`, with a test.
-- [ ] **C4. Licenses.** In `THIRD_PARTY.md`, add Eclipse Temurin 17 (GPL-2.0 with the Classpath Exception, source at `https://github.com/adoptium/jdk17u`), with the exact download address. Extend the libbluray entry: the JAR files are built from the unchanged source of tag 1.5.2 (LGPL-2.1-or-later) and include ASM (BSD-3-Clause, `contrib/asm/LICENSE.txt`).
+- [x] **C2. Continuous integration.** In the `build` job, after "Fetch libmpv", run `python tools/fetch_java.py`. GitHub's Windows runners normally include Java 17 and set `JAVA_HOME_17_X64`, so no extra action is needed. If it is ever missing, the script stops with a clear error. In "Place the runtime files beside the exe", copy `vendor\java` to `dist\WindowsBluRay\java` and `vendor\bdj` to `dist\WindowsBluRay\bdj`, with `-Recurse`. Update the comment in `WindowsBluRay.spec`.
+- [x] **C3. Never commit them.** Add `*.jar` to `.gitignore`, and `.jar` to the banned endings in `tools/check_public.py`, with a test.
+- [x] **C4. Licenses.** In `THIRD_PARTY.md`, add Eclipse Temurin 17 (GPL-2.0 with the Classpath Exception, source at `https://github.com/adoptium/jdk17u`), with the exact download address. Extend the libbluray entry: the JAR files are built from the unchanged source of tag 1.5.2 (LGPL-2.1-or-later) and include ASM (BSD-3-Clause, `contrib/asm/LICENSE.txt`).
 
 ## Part D: using Java in the app (phase 20)
 

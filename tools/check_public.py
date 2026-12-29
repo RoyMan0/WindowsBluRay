@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # ------------------------------------------------------------------ names
 
 _D = "."
-_BANNED_SUFFIXES = tuple(_D + part for part in ("dll", "exe", "iso", "m2ts", "pdf"))
+_BANNED_SUFFIXES = tuple(_D + part for part in ("dll", "exe", "iso", "m2ts", "pdf", "jar"))
 _BANNED_PREFIXES = (".env",)
 _BANNED_STEMS = ("keydb",)
 

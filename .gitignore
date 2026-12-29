@@ -7,11 +7,12 @@ __pycache__/
 build/
 dist/
 
-# Third-party binaries are downloaded, never committed
+# Third-party binaries are downloaded or built, never committed
 vendor/
 *.dll
 *.exe
 *.7z
+*.jar
 
 # Never commit: keys, disc content, logs, local state
 KEYDB*

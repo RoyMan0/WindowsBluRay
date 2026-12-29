@@ -6,11 +6,15 @@
 #
 # IMPORTANT — the layout this spec alone does not produce. PyInstaller places
 # everything a COLLECT receives under dist/WindowsBluRay/_internal, but the
-# app must find libmpv beside the executable: runtime.prepare() looks in the
-# exe's own folder (and its vendor/ subfolder), never in _internal. After
-# the build, copy these four files beside dist/WindowsBluRay/WindowsBluRay.exe:
+# app must find libmpv and the Java files beside the executable:
+# runtime.prepare() looks in the exe's own folder (and its vendor/
+# subfolder), never in _internal. After the build, copy these files beside
+# dist/WindowsBluRay/WindowsBluRay.exe:
 #
 #   vendor\libmpv-2.dll    (produced by tools\fetch_libmpv.py)
+#   vendor\java            (Java runtime, produced by tools\fetch_java.py)
+#   vendor\bdj             (the two BD-J JAR files, produced by
+#                            tools\fetch_java.py)
 #   LICENSE
 #   THIRD_PARTY.md
 #   README.md

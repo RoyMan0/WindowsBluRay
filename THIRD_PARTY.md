@@ -37,6 +37,23 @@ Blu-ray disc navigation and playback, part of the bundled mpv build.
 
 - <https://code.videolan.org/videolan/libbluray>
 - License: LGPL-2.1-or-later.
+- The two BD-J JAR files bundled as `bdj/` beside the exe,
+  `libbluray-j2se-1.5.2.jar` and `libbluray-awt-j2se-1.5.2.jar`, are built
+  by `tools/fetch_java.py` from the unchanged source of tag 1.5.2
+  (LGPL-2.1-or-later) and include ASM (BSD-3-Clause,
+  `contrib/asm/LICENSE.txt` in the libbluray source).
+
+## Eclipse Temurin 17 (Java runtime)
+
+The Java runtime the BD-J disc menus need, bundled as `java/` beside the
+exe. `tools/fetch_java.py` downloads it from the pinned Adoptium release
+and verifies its SHA-256.
+
+- Exact download address (UPDATE2.md Part C):
+  <https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip>
+- Source: <https://github.com/adoptium/jdk17u>
+- License: GPL-2.0 with the Classpath Exception (SPDX
+  `GPL-2.0-with-classpath-exception`).
 
 ## libplacebo
 

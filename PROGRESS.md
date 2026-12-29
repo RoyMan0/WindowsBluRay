@@ -24,13 +24,80 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 16, fixes final check
 - [x] Phase 17, update A
 - [x] Phase 18, update B
-- [ ] Phase 19, update C
+- [x] Phase 19, update C
 - [ ] Phase 20, update D
 - [ ] Phase 21, update E
 - [ ] Phase 22, update final check
 
 ## Decisions
 
+- Phase 19 implementation notes, recorded as the work landed. C1:
+  `tools/fetch_java.py` (about 400 lines, one cohesive fetch-and-build
+  script like `fetch_libmpv.py`, past the 350 guideline for the reasons
+  already recorded in Phases 3, 5 and 6) has two steps. Step 1 downloads
+  the pinned Temurin 17 JRE, verifies the SHA-256 and unpacks it with
+  `zipfile`, stripping the archive's single top folder (more than one top
+  folder, an escaping path, or a missing `bin/server/jvm.dll`/`release`
+  all stop the script) and keeping `legal` and `NOTICE`. Step 2 reads the
+  `libbluray-j2se-<version>.jar` name out of `vendor/libmpv-2.dll` and stops
+  unless it is 1.5.2, shallow-clones the libbluray 1.5.2 tag and stops
+  unless the HEAD is the pinned commit, finds `javac` in
+  `JAVA_HOME_17_X64`, then `JAVA_HOME`, then `PATH` (the step-1 JRE has no
+  compiler), and stops unless `javac -version` says 17 — the pinned DLL
+  does not support 18 or newer. The two `javac` runs use the plan's options
+  and pass their files as double-quoted, forward-slashed `@list.txt` lines
+  (a Windows command line would be too long and a backslash is an escape
+  character there); `java-j2me` is never compiled; warnings are normal and
+  only the exit code is checked. Packing splits the classes by path —
+  `java/awt/` and `sun/` into the awt JAR, the `FocusEvent` and
+  `CausedFocusEvent` paths out of both, everything else into the main JAR —
+  each JAR starting with a CRLF `META-INF/MANIFEST.MF`; an empty JAR stops
+  the script and a count that differs from the expected 759/33 prints a
+  warning. The tests (42) use invented zips, a fake `git` and a fake
+  `javac` and never the network; the real download, clone and build still
+  need the CI run. C2: the CI `build` job runs `python tools/fetch_java.py`
+  right after the libmpv fetch (the JAR build reads the version from the
+  DLL) and copies `vendor\java` and `vendor\bdj` beside the exe with
+  `-Recurse`; the spec's header comment lists both new folders. C3:
+  `*.jar` joins `.gitignore` and the banned suffixes of
+  `tools/check_public.py`, with tests for both. C4: `THIRD_PARTY.md` gains
+  the Eclipse Temurin 17 entry (GPL-2.0 with the Classpath Exception, the
+  exact download address, the jdk17u source) and the libbluray entry gains
+  the JAR build provenance (unchanged tag-1.5.2 source, LGPL-2.1-or-later,
+  plus ASM, BSD-3-Clause, `contrib/asm/LICENSE.txt`). Nothing here runs on
+  a real Windows machine or against the real Adoptium/git.videolan.org
+  servers; the script's network paths are covered by fakes only.
+- Phase 19 plan, decided up front: `UPDATE2.md` Part C items C1 to C4 only,
+  each with a failing test first, then the fix, then the box in `UPDATE2.md`
+  is ticked. C1: a new `tools/fetch_java.py`, standard library only, same
+  style as `tools/fetch_libmpv.py`. Step 1 downloads the pinned Temurin 17
+  JRE zip, checks its SHA-256 and unpacks it with `zipfile` into
+  `vendor/java` (stripping the archive's single top folder, keeping `legal`
+  and `NOTICE`, and requiring `bin/server/jvm.dll` and `release` to exist
+  afterwards). Step 2 reads the libbluray jar version named inside
+  `vendor/libmpv-2.dll` and stops unless it is 1.5.2, shallow-clones the
+  libbluray tag 1.5.2 and stops unless its HEAD is the pinned commit, finds
+  `javac` in `JAVA_HOME_17_X64`, then `JAVA_HOME`, then `PATH`, and stops
+  unless `javac -version` says 17, compiles `contrib/asm/src` and then
+  `src/libbluray/bdj/{java,java-j2se,java-build-support}` (never
+  `java-j2me`) in two `javac` runs with the plan's options, passing the
+  files as quoted, forward-slashed `@list.txt` because a Windows command
+  line would be too long and a backslash is an escape character there, and
+  packs the two JARs into `vendor/bdj`: everything under `java/awt/` and
+  `sun/` into `libbluray-awt-j2se-1.5.2.jar` except the `FocusEvent` and
+  `CausedFocusEvent` paths, which stay out of both, everything else into
+  `libbluray-j2se-1.5.2.jar`, each JAR starting with a CRLF
+  `META-INF/MANIFEST.MF`; the script stops when a JAR would hold no classes
+  and warns when the counts differ from the expected 759/33. Tests use
+  small invented archives, a fake `git` and a fake `javac` and never the
+  network. C2: the CI `build` job runs `python tools/fetch_java.py` right
+  after the libmpv fetch and copies `vendor\java` and `vendor\bdj` beside
+  the exe with `-Recurse`; the spec's header comment lists the two new
+  folders. C3: `*.jar` joins `.gitignore` and the banned suffixes of
+  `tools/check_public.py`. C4: `THIRD_PARTY.md` gains the Eclipse Temurin 17
+  entry (GPL-2.0 with the Classpath Exception, the exact download address,
+  the jdk17u source) and the libbluray entry gains the JAR build provenance
+  (unchanged tag-1.5.2 source, LGPL-2.1-or-later, plus ASM, BSD-3-Clause).
 - Phase 18 plan, decided up front: `UPDATE2.md` Part B items B1 to B3 only,
   each with a failing test first, then the fix, then the box in `UPDATE2.md`
   is ticked. B1: the video page arms an "opening" state when a playback
@@ -941,6 +1008,31 @@ test so saved positions survive. The real opening times behind B1 and B2
 `app.log`) still need a Windows check; everything here runs against stubs
 and the offscreen platform.
 
+Phase 19, update C, is complete: `.venv/bin/python tools/check.py` passes
+with 885 tests. Every item got a failing test first: C1 the new
+`tools/fetch_java.py` (standard library only, same style as
+`fetch_libmpv.py`) fetches the pinned Temurin 17 JRE into `vendor/java`
+(SHA-256 checked, single top folder stripped, `legal` and `NOTICE` kept,
+`bin/server/jvm.dll` and `release` required) and builds the two BD-J JARs
+into `vendor/bdj` — the libbluray version read from `libmpv-2.dll` must be
+1.5.2, the 1.5.2 clone must sit on the pinned commit, `javac` must be Java
+17 (found via `JAVA_HOME_17_X64`, `JAVA_HOME`, then `PATH`), the two
+compile runs use the plan's options and quoted forward-slashed `@list.txt`
+files without ever touching `java-j2me`, and the classes split by path into
+the two JARs (the `FocusEvent`/`CausedFocusEvent` paths stay out of both),
+each starting with a CRLF manifest, stopping on an empty JAR and warning
+when the counts differ from the expected 759/33; C2 the CI `build` job runs
+`fetch_java.py` right after the libmpv fetch and copies `vendor\java` and
+`vendor\bdj` beside the exe with `-Recurse`, with the spec's header comment
+updated to list both; C3 `*.jar` joins `.gitignore` and the banned suffixes
+of `tools/check_public.py`; C4 `THIRD_PARTY.md` gains the Eclipse Temurin 17
+entry (GPL-2.0 with the Classpath Exception, the exact download address, the
+jdk17u source) and the libbluray entry gains the JAR build provenance
+(unchanged tag-1.5.2 source, LGPL-2.1-or-later, plus ASM, BSD-3-Clause).
+Nothing in this phase has run against the real Adoptium or videolan servers,
+a real JDK or a real Windows machine — the download, the clone and every
+`javac` run are covered by fakes only; see "Needs Windows check".
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1126,3 +1218,16 @@ and the offscreen platform.
   every number here comes from stubs (B2); and that the insert-event versus
   initial-path race B3 guards against behaves the same with the real
   `DriveMonitor` thread (B3 — the tests use a stub monitor).
+- The Phase 19 items on a real machine and with network access: that the
+  pinned Temurin 17 JRE really downloads and unpacks into `vendor/java`
+  (C1 step 1 — the tests use invented zips); that the libbluray 1.5.2 clone
+  from code.videolan.org really sits on the pinned commit, that a real
+  `javac` 17 compiles `contrib/asm/src` and the three `src/libbluray/bdj`
+  folders with the plan's options on Windows (the long `@list.txt` paths,
+  forward slashes and all), and that the real build produces the expected
+  759 and 33 classes in the two JARs (C1 step 2 — the tests use a fake
+  `git`, a fake `javac` and an invented source tree); and that the CI
+  `build` job's `fetch_java.py` step finds Java 17 via `JAVA_HOME_17_X64`
+  and the `java`/`bdj` folders really land beside the exe in the bundle
+  (C2). Nothing in UPDATE2.md Part C has run against the real servers or a
+  real JDK.
