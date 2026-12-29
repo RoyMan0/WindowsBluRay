@@ -144,7 +144,7 @@ All integers are big-endian. Times are in 45 kHz ticks.
 | Offset | Type | Meaning |
 |---|---|---|
 | 0 | 4 bytes | `MPLS` |
-| 4 | 4 bytes | version: `0100`, `0200` or `0300` (`0300` means UHD) |
+| 4 | 4 bytes | version as **ASCII text**: `b"0100"`, `b"0200"`, `b"0240"` or `b"0300"` (UHD). So `b"0200"` is the bytes `30 32 30 30`, not the number `0x0200` |
 | 8 | u32 | PlayList start |
 | 12 | u32 | PlayListMark start |
 | 16 | u32 | extension data start (ignore) |
@@ -183,7 +183,7 @@ All integers are big-endian. Times are in 45 kHz ticks.
 - Channels: 1 `Mono`, 3 `Stereo`, 6 `Surround`, 12 `Stereo + Surround`.
 - Dynamic range: 0 `SDR`, 1 `HDR10`, 2 `Dolby Vision`. Unknown values become an empty string.
 
-**PlayListMark**, at its start: `u32 length`, `u16 count`, then 14-byte marks: `u8 reserved`, `u8 type`, `u16 play_item_ref`, `u32 time`, `u16 pid`, `u32 duration`. Type 1 marks are chapters. Chapter time in seconds is `(sum of durations of earlier items + time - in_time of the referenced item) / 45000`.
+**PlayListMark**, at its start: `u32 length`, `u16 count`, then 14-byte marks: `u8 reserved`, `u8 type`, `u16 play_item_ref`, `u32 time`, `u16 pid`, `u32 duration`. Type 1 marks are chapters. `play_item_ref` counts **from 0**: 0 is the first PlayItem. Skip a mark that points outside the playlist; never reject the whole file for it. Chapter time in seconds is `(sum of durations of earlier items + time - in_time of the referenced item) / 45000`.
 
 **Title values**: duration is the sum of `(out_time - in_time) / 45000`. Take streams from the longest PlayItem. `angles` is the largest angle count.
 
@@ -191,9 +191,9 @@ All integers are big-endian. Times are in 45 kHz ticks.
 
 ### 5.3 index.bdmv (`disc/index.py`)
 
-`INDX` at 0, version at 4, `u32 index_start` at 8. At `index_start`: `u32 length`, a 12-byte First Playback object at +4, a 12-byte Top Menu object at +16. The top 2 bits of an object's first byte give its type: 1 is HDMV, 2 is BD-J. For HDMV, the `u16` at object offset +6 is the ID, and `0xFFFF` means "none".
+`INDX` at 0, version at 4 (**ASCII text**, as in MPLS), `u32 index_start` at 8. At `index_start`: `u32 length`, a 12-byte First Playback object at +4, a 12-byte Top Menu object at +16. The top 2 bits of an object's first byte give its type: 1 is HDMV, 2 is BD-J. For HDMV, the `u16` at object offset +6 is the ID, and `0xFFFF` means "none".
 
-`MenuKind`: BDJ if either object is BD-J; otherwise HDMV if the Top Menu is HDMV with an ID other than `0xFFFF`; otherwise NONE. A missing or bad file gives UNKNOWN. Version `0300` means UHD.
+`MenuKind`: BDJ if either object is BD-J; otherwise HDMV if the Top Menu is HDMV with an ID other than `0xFFFF`; otherwise NONE. A missing or bad file gives UNKNOWN. Version `b"0300"` means UHD.
 
 ### 5.4 Scanner (`disc/scanner.py`)
 
@@ -386,6 +386,7 @@ Resume entry, keyed by `disc_id`: `{playlist, position, duration, name, updated}
 - Save every 5 seconds, and on pause, stop and close.
 - Do not save while a menu is active, while the playlist is unknown, for titles under 10 minutes, or in the first 60 seconds.
 - Past 95 percent, delete the entry.
+- Playlist 0 (`00000.mpls`) is valid and common. Only `None` means unknown.
 - Keep the 200 most recent.
 - Resuming loads `mpls/<playlist>` with `start` set 5 seconds before the saved position.
 
