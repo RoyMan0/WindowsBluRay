@@ -66,7 +66,7 @@ _SEPARATORS = r"(?:[\\/]+)"
 # spaces (UPDATE3 D3). The head keeps the original separators and the
 # original spelling of ``Users``.
 _USERS_FOLDER_RE = re.compile(
-    r"(?P<head>(?:[A-Za-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)[\\/]+users[\\/]+)(?P<name>[^\\/]+)",
+    r"(?P<head>(?:[A-Za-z]:|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)[\\/]+users[\\/]+)(?P<name>[^\\/\r\n]+)",
     re.IGNORECASE,
 )
 

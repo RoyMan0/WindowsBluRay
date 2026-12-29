@@ -628,18 +628,21 @@ class MainWindow(QMainWindow):
         """UPDATE3 B4: the target the user is expected to press next, or
         None when nothing should be prepared. A Java menu is never prepared
         — it would run its program behind the user's back."""
-        if self._settings.last_start == "menu" or self._settings.start_with_menu:
+        entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
+        # Resume starts the movie even with "start with disc menu" on.
+        starts_with_menu = self._settings.start_with_menu and entry is None
+        if self._settings.last_start == "menu" or starts_with_menu:
             if info.menu is MenuKind.HDMV:
                 return "menu"
             return None
-        entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
         if entry is not None:
             return f"mpls/{entry.playlist:05d}"
         return "longest"
 
     def _on_prepare_discs_changed(self, enabled: bool) -> None:
-        """UPDATE3 B7: turning the setting off lets go of a prepared disc."""
-        if not enabled:
+        """UPDATE3 B7: turning the setting off lets go of a prepared disc.
+        The dialog also opens during playback; a playing movie goes on."""
+        if not enabled and self._stack.currentWidget() is self._home:
             self._player.stop()
 
     def _refresh_home_resume(self) -> None:
@@ -664,6 +667,8 @@ class MainWindow(QMainWindow):
         if self._play_target == "menu" and self._file_loaded:
             self._menu_nav_playlist = self._player.current_playlist()
             self._player.menu_command("menu")
+            if self._player.snapshot().get("paused"):
+                self._player.set_paused(False)  # a paused player shows no menu
             self._menu_nav_timer.start()
             return
         self._play("menu", 0.0)
@@ -701,6 +706,10 @@ class MainWindow(QMainWindow):
         """UPDATE3 D5: the session records the disc menu becoming active
         and not active. mpv emits the signal only on a change."""
         self._video.set_menu_active(active)
+        if active:
+            # UPDATE3 C2: the menu is back, so the wait is over. Without this,
+            # starting the same movie from it would load the menu again.
+            self._menu_nav_timer.stop()
         log.info("disc menu %s", "active" if active else "not active")
 
     def _on_playback_failed(self, message: str) -> None:

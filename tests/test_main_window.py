@@ -2221,3 +2221,56 @@ def test_a_shown_error_is_logged_with_its_title(
     with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
         player.fail("This disc is encrypted. Playing it needs an AACS library.")
     assert any("error shown: This disc is encrypted" in line for line in _session_lines(caplog))
+
+
+# --- review of the third update ----------------------------------------------
+
+
+def test_turning_preparing_off_during_a_movie_keeps_it_playing(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    """The settings dialog also opens during playback."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_play()
+    player.calls.clear()
+    win._on_prepare_discs_changed(False)
+    assert not player.called("stop")
+
+
+def test_a_menu_that_came_back_ends_the_wait(qtbot: QtBot, tmp_path: Path) -> None:
+    """The user returns to the menu and starts the same movie again within
+    five seconds; the menu must not be loaded over it."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_menu()
+    player.file_loaded.emit()
+    win._on_disc_menu_during_play()
+    assert win._menu_nav_timer.isActive()
+    player.menu_active_changed.emit(True)
+    player.menu_active_changed.emit(False)
+    assert not win._menu_nav_timer.isActive()
+
+
+def test_disc_menu_from_a_paused_movie_resumes(qtbot: QtBot, tmp_path: Path) -> None:
+    """A paused player would never show the menu."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    win._on_menu()
+    player.file_loaded.emit()
+    player.set_paused(True)
+    win._on_disc_menu_during_play()
+    assert player.state["paused"] is False
+
+
+def test_a_resume_position_wins_over_start_with_menu_when_preparing(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    """Resume starts the movie even with "start with disc menu" on, so the
+    movie is what must be prepared."""
+    store = ResumeStore(tmp_path / "resume.json")
+    store.record("drive123", 800, 1000.0, 8000.0, "Drive Disc")
+    win, player, mon = make_window(qtbot, tmp_path, resume=store)
+    win._settings.start_with_menu = True
+    mon.disc_ready.emit(make_drive_disc())
+    assert ("prepare_disc", ("E:", "mpls/00800")) in player.calls

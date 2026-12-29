@@ -1312,6 +1312,7 @@ def test_takeover_reemits_the_cached_state(player: MpvPlayer) -> None:
         "menu_active_changed",
         "paused_changed",
         "position_changed",
+        "buffering_changed",
         "prepared_changed",
         "file_loaded",
     ]
@@ -1602,3 +1603,129 @@ def test_nothing_calls_loadfile_stop_or_terminate_while_opening(player: MpvPlaye
     # shutdown is the one exception: it terminates libmpv, once.
     player.shutdown()
     assert stub.terminate_calls == 1
+
+
+# --- review of the third update ----------------------------------------------
+
+
+def _loaded_event() -> mpv_stub.StubEvent:
+    return mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED)
+
+
+def _end_event() -> mpv_stub.StubEvent:
+    return mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.ABORTED)
+
+
+@pytest.mark.parametrize("how", ["stop", "load", "prepare", "waiting"])
+def test_an_end_file_during_the_stop_call_does_not_get_lost(
+    player: MpvPlayer, qapp, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """mpv answers on another thread, so END_FILE can arrive before the stop
+    call returns. The player must not wait for a second one for ever."""
+    stub = player._m
+    record = stub.command
+
+    def command(name: str, *args: object) -> None:
+        record(name, *args)
+        if name == "stop":
+            stub.fire_event(_end_event())
+
+    monkeypatch.setattr(stub, "command", command, raising=False)
+    player.load_disc("E:", "longest")
+    if how == "waiting":
+        player.load_disc("F:", "longest")
+        stub.fire_event(_loaded_event())
+    else:
+        stub.fire_event(_loaded_event())
+        if how == "stop":
+            player.stop()
+        elif how == "load":
+            player.load_disc("F:", "longest")
+        else:
+            player.prepare_disc("F:", "longest")
+    qapp.processEvents()
+    qapp.processEvents()  # the first round can queue a second one
+    if how == "stop":
+        assert player._file_state == "idle"
+    else:
+        assert player._file_state == "opening"
+        assert stub.properties["bluray-device"] == "F:"
+    assert len(stub.loaded) == (1 if how == "stop" else 2)
+
+
+@pytest.mark.parametrize("prepared_first", [True, False])
+@pytest.mark.parametrize("again", ["load", "prepare"])
+def test_a_swapped_disc_is_not_mistaken_for_the_old_one(
+    player: MpvPlayer, qapp, prepared_first: bool, again: str
+) -> None:
+    """The old disc is removed while it opens and another one is inserted in
+    the same drive. The opening that finishes belongs to the old disc."""
+    if prepared_first:
+        player.prepare_disc("E:", "longest")
+    else:
+        player.load_disc("E:", "longest")
+    player.stop()  # the disc was removed
+    if again == "load":
+        player.load_disc("E:", "longest")
+    else:
+        player.prepare_disc("E:", "longest")
+    player._m.fire_event(_loaded_event())
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(_end_event())
+    qapp.processEvents()
+    assert len(player._m.loaded) == 2
+    assert player._quiet is (again == "prepare")
+
+
+def test_loading_the_same_target_again_while_it_plays_reopens_it(player: MpvPlayer, qapp) -> None:
+    """Only a prepared or parked file is taken over. The disc menu fallback
+    loads ``menu`` while ``menu`` is playing and needs a real opening."""
+    player.load_disc("E:", "menu")
+    player._m.fire_event(_loaded_event())
+    player.load_disc("E:", "menu")
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(_end_event())
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://menu", "bd://menu"]
+
+
+def test_a_title_picked_while_opening_fits_before_the_titles_arrive(
+    player: MpvPlayer, qapp
+) -> None:
+    """mpv sends FILE_LOADED before the property changes, so the playing
+    title has to be asked for."""
+    player.prepare_disc("E:", "longest")
+    player.load_disc("E:", "mpls/00800")
+    player._m.properties["edition-list"] = ["title: 3 (01:52:10) (00800.mpls)"]
+    player._m.properties["current-edition"] = 0
+    player._m.fire_event(_loaded_event())
+    qapp.processEvents()
+    assert player._m.commands == []
+    assert len(player._m.loaded) == 1
+    assert not player._quiet
+
+
+def test_subtitles_turned_off_after_preparing_stay_off(player: MpvPlayer) -> None:
+    """mpv picked a subtitle itself while the disc was prepared; that is not
+    a choice of the user."""
+    player._settings.subtitles_on = True
+    player.prepare_disc("E:", "longest")
+    player._m.fire_event(_loaded_event())
+    player._m.properties["sid"] = 2
+    player._settings.subtitles_on = False
+    player.load_disc("E:", "longest")
+    assert player._m.properties["sid"] == "no"
+
+
+def test_takeover_reports_buffering_again(player: MpvPlayer) -> None:
+    """Buffering that ended while the disc was parked must not stay on screen."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(_loaded_event())
+    player._m.change("paused-for-cache", True)
+    player.park()
+    player._m.change("paused-for-cache", False)
+    seen: list[bool] = []
+    player.buffering_changed.connect(seen.append)
+    player.load_disc("E:", "longest")
+    assert seen == [False]

@@ -56,7 +56,7 @@ When a disc from a drive appears on the home page, open it at once, paused and h
 - A Java menu runs its program as soon as it is opened. It must not run behind the user's back.
 
 - [x] **B1. `PlayerBase.prepare_disc(device, target)`.** `MpvPlayer` opens the disc as `load_disc` does, with two differences: `pause` is `yes`, and `_quiet` is set. It remembers the session: device, target, and the settings used. `load_disc` remembers the same for every file it opens; B6 needs that. If a file is open for the same device and target, do nothing. In any other state than `idle`, it uses the slot from A2, but never replaces a waiting `load_disc`. `FakePlayer` records the call.
-- [x] **B2. `load_disc` takes over a prepared disc.** Taking over is possible when the state is `open`, the device is the same (ignore case and a trailing slash), the settings from B5 have not changed, and one of these is true:
+- [x] **B2. `load_disc` takes over a prepared disc.** Taking over is possible when the file was prepared or parked (or is still opening and was not stopped), the state is `open`, the device is the same (ignore case and a trailing slash), the settings from B5 have not changed, and one of these is true:
   - the requested target equals the session's target;
   - the session's target is not `menu`, the requested target is `mpls/NNNNN`, and that number is the session's `current_playlist()`.
 
@@ -64,7 +64,7 @@ When a disc from a drive appears on the home page, open it at once, paused and h
 - [x] **B3. What taking over does**, in this order: clear `_quiet`; for a target other than `menu`, seek with `absolute` to `start` if the position differs by more than 1 second; set `sid` as `load_disc` does today; set `pause` to `no`; emit the cached state again, because the page was reset: editions, tracks, chapters, duration, video information, menu active, paused (`False`), and position; emit `file_loaded` last. Keep the last chapter list in the cache for this. Setting `sid` must not undo a track that is already right.
 - [x] **B4. When the app prepares.** In `MainWindow`, after a scan has put a disc on the home page:
   - Only for `SourceKind.DRIVE`, only when the setting `prepare_discs` is on, and only while the home page is shown.
-  - The target is what the user is expected to press. Add `last_start: str = "movie"` to `Settings`: `Play movie`, `Resume` and `Start over` store `"movie"`, and `Disc menu` on the home page stores `"menu"`. With `start_with_menu` on, the expectation is `"menu"` too.
+  - The target is what the user is expected to press. Add `last_start: str = "movie"` to `Settings`: `Play movie`, `Resume` and `Start over` store `"movie"`, and `Disc menu` on the home page stores `"menu"`. With `start_with_menu` on, the expectation is `"menu"` too, unless a resume position exists: Resume starts the movie.
   - For `"movie"`: `longest`, or `mpls/NNNNN` when a resume position exists.
   - For `"menu"`: `menu`, but only for `MenuKind.HDMV`. For a Java menu, prepare nothing.
   - Create the player first if needed; move that code out of `_play` into one helper. If it raises, log it and prepare nothing. `Play` tries again.
@@ -113,4 +113,4 @@ The person who tests is not the person who reads the logs. Both logs contain the
 - [x] Run `tools/screenshots.py`. The home page with the new line and the settings dialog must fit at their minimum sizes.
 - [x] Update the parts of `PLAN.md` that are no longer true (sections 3, 4, 6.1, 6.5, 7.1, 7.4, 8.4, 8.6, 8.8), `README.md`, and `docs/WINDOWS_TESTING.md`: background opening with Play and with Disc menu; Back and Play again; eject, by the button on the drive and in Windows, while a disc is being prepared and when it is ready; a disc swap; closing the app while a disc opens; Esc in a menu in full screen; saving the logs.
 - [x] Update `PROGRESS.md`, including "Needs Windows check": the picture appears when the prepared, hidden video page is shown; the drive's eject button works while a disc is ready; how much time a second opening of the same disc takes.
-- [ ] `tools/check.py` passes, everything is committed locally, nothing is pushed.
+- [x] `tools/check.py` passes, everything is committed locally, nothing is pushed.

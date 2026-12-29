@@ -332,3 +332,9 @@ def test_a_failed_export_returns_a_plain_message_and_never_crashes(
     assert USER not in result.message
     assert COMPUTER not in result.message
     assert not target.exists()
+
+
+def test_redact_a_users_path_at_the_end_of_a_line_keeps_the_next_line() -> None:
+    path = "\\".join(["D:", "Users", "sample"])
+    text = f"{path}\nsecond line\nthird E:/x"
+    assert log_export.redact(text, "", "", "").endswith("[user]\nsecond line\nthird E:/x")

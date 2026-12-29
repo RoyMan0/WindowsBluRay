@@ -54,8 +54,10 @@ percent, optical drive model, and which discs you used.
       ready...", then "Ready to play"; all buttons stay enabled; `app.log`
       carries "preparing E: (longest)" and "disc prepared in N.N s". Press
       "Play movie": playback starts at once, with no second opening, and
-      `app.log` shows "using the prepared disc". With an HDMV disc, "Disc
-      menu" starts the menu just as fast.
+      `app.log` shows "using the prepared disc". The app prepares
+      what was started last: after "Disc menu" was used once on an HDMV disc,
+      insert the disc again, wait for "Ready to play" and press "Disc menu";
+      it starts just as fast. The other button has to open the disc again.
 - [ ] Press "Play movie", then "Back" while the disc is still opening, and
       press Play again.
       **Expected:** the window never freezes; Back returns to the home page

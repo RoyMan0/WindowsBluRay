@@ -36,6 +36,24 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 ## Decisions
 
+- Review of phases 23 to 27. Fixed, each with a test that failed before:
+  (1) `END_FILE` arriving before the `stop` call returned left the player in
+  `closing` for ever; the state now changes before the call, under a lock.
+  (2) A disc swapped while the old one was opening was taken for the old one;
+  `stop()` during an opening now drops the session. (3) The fallback of C2
+  took over the playing file instead of loading the menu; only prepared or
+  parked files are taken over in `open`. (4) Turning off "Get discs ready"
+  during a movie stopped it. (5) Starting the same movie from the menu within
+  5 seconds loaded the menu again. (6) "Disc menu" while paused stayed paused.
+  (7) A title picked while the disc was opening could cause a second opening,
+  because the title list arrives after `FILE_LOADED`. (8) With a resume
+  position and "start with disc menu", the menu was prepared although Play
+  resumes the movie. (9) Subtitles turned off after preparing stayed on, and
+  a finished "Buffering" could stay on screen. (10) The log cleaner could
+  swallow lines after a user folder at the end of a line. The state machine
+  was also run with random requests against a real libmpv on Linux, with slow
+  and failing sources instead of discs: about 380 openings, never stuck.
+
 - Phase 27 plan, decided up front: `UPDATE3.md` section Finish only, seven
   items. (1) Confirm in the code that every ticked item of Parts A to D is
   done and has a test: two parallel read-only audits (A+B, C+D), each citing
