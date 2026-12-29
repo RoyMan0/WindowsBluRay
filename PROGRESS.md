@@ -28,8 +28,19 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 20, update D
 - [x] Phase 21, update E
 - [x] Phase 22, update final check
+- [ ] Phase 23, ready discs A
+- [ ] Phase 24, ready discs B
+- [ ] Phase 25, ready discs C
+- [ ] Phase 26, ready discs D
+- [ ] Phase 27, ready discs final check
 
 ## Decisions
+
+- Review after Phase 22: `tools/fetch_java.py` was run on Linux against the
+  real servers with a real JDK 17. It produced 759 and 33 classes, as planned.
+  Running it on Windows and in CI still needs a check. The review also fixed
+  the short path of the disc data folders, clicks through the toast, a disc
+  swapped during a scan, and runtime tests that could only pass on Linux.
 
 - Phase 22 plan, decided up front: `UPDATE2.md` section Finish only, five
   items. (1) Confirm in the code that every ticked item of Parts A to E is

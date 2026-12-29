@@ -592,6 +592,14 @@ Copy this list into `PROGRESS.md` as checkboxes. After each phase: `tools/check.
 - **Phase 21, update E.** `UPDATE2.md` Part E, items E1 to E3: self-test for Java, documents.
 - **Phase 22, update final check.** `UPDATE2.md`, section Finish.
 
+**Phases 23 to 27 are the third update.** `UPDATE3.md` is their specification, including how to work. Read its introduction first. Where it differs from this plan or `UPDATE2.md`, it wins. Tick each item there when it is done.
+
+- **Phase 23, ready discs A.** `UPDATE3.md` Part A, items A1 to A5: the player never blocks while a disc opens.
+- **Phase 24, ready discs B.** `UPDATE3.md` Part B, items B1 to B10: open the disc in the background.
+- **Phase 25, ready discs C.** `UPDATE3.md` Part C, items C1 to C3: disc menu keys, returning to the menu, mouse.
+- **Phase 26, ready discs D.** `UPDATE3.md` Part D, items D1 to D5: saving logs for a report.
+- **Phase 27, ready discs final check.** `UPDATE3.md`, section Finish.
+
 `docs/WINDOWS_TESTING.md` covers, as checkboxes with expected results: first start; unencrypted folder; ISO; drive insert and eject; encrypted disc without libraries (friendly error); user-installed libraries found; HDMV menu by keyboard and mouse at 100, 125 and 150 percent scaling; BD-J disc fallback; resume after restart; 1080i content; HDR movie with Windows HDR on and off; Dolby Vision on SDR; subtitle brightness; passthrough to a receiver; fullscreen on each of two monitors; snapping; overlays following the window; battery and power switching; sleep and wake; ejecting during playback.
 
 ## 13. Done means
