@@ -7,9 +7,13 @@ The label helpers are checked against the plan's example row
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QLabel
+from collections.abc import Iterator
+
+import pytest
+from PySide6.QtWidgets import QApplication, QLabel
 from pytestqt.qtbot import QtBot
 
+from windowsbluray.ui import theme
 from windowsbluray.ui.overlay import OverlayWindow
 from windowsbluray.ui.track_menu import (
     ChapterPopup,
@@ -22,6 +26,15 @@ from windowsbluray.ui.track_menu import (
     next_track_id,
     track_label,
 )
+
+
+@pytest.fixture
+def themed(qapp: QApplication) -> Iterator[None]:
+    """The real application stylesheet, restored afterwards."""
+    qapp.setStyleSheet(theme.stylesheet())
+    yield
+    qapp.setStyleSheet("")
+
 
 AUDIO_TRACKS = [
     {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "demux-channel-count": 8},
@@ -310,3 +323,52 @@ def test_popup_content_height_grows_with_rows(qtbot: QtBot) -> None:
     small = popup.content_height()
     popup.set_chapters([float(i) for i in range(20)], [""] * 20)
     assert popup.content_height() > small
+
+
+# --- Phase 15, FIXES E7: popups size to their content ----------------------
+
+
+def test_popup_sized_to_its_content_does_not_scroll(qtbot: QtBot) -> None:
+    """E7: the subtitle popup scrolled although there was room — the
+    content height summed the rows' size hints, and every row is at
+    least 36 px tall. A popup sized to its content fits without
+    scrolling."""
+    popup = make_popup(qtbot, TrackPopup())
+    popup.set_subtitles(SUB_TRACKS, current=4, brightness=500)
+    popup.resize(popup.width(), popup.content_height())
+    popup.show()
+    QApplication.processEvents()
+    QApplication.processEvents()
+    # The content the rows really need fits inside the popup.
+    needed = popup._container.sizeHint().height()
+    assert needed <= popup.content_height() - 2 * theme.SPACING
+    # And the scroll area does not scroll.
+    assert not popup._scroll.verticalScrollBar().isVisible()
+
+
+def test_popup_with_headers_sizes_to_its_content(qtbot: QtBot) -> None:
+    """E7: the same must hold for the More popup, whose header labels
+    carry stylesheet padding."""
+    popup = make_popup(qtbot, MorePopup())
+    popup.refresh("yes", "quality")
+    popup.resize(popup.width(), popup.content_height())
+    popup.show()
+    QApplication.processEvents()
+    QApplication.processEvents()
+    needed = popup._container.sizeHint().height()
+    assert needed <= popup.content_height() - 2 * theme.SPACING
+    assert not popup._scroll.verticalScrollBar().isVisible()
+
+
+def test_scrollbar_is_a_thin_bar(qtbot: QtBot, themed: None) -> None:
+    """E7: the popups used an old-style scrollbar. When the content
+    really overflows, the scrollbar is a thin bar — a few pixels wide,
+    not the native ~16 px one."""
+    popup = make_popup(qtbot, ChapterPopup())
+    popup.set_chapters([float(i * 60) for i in range(30)], [""] * 30)
+    popup.resize(popup.width(), 200)  # far less than the content needs
+    popup.show()
+    QApplication.processEvents()
+    scrollbar = popup._scroll.verticalScrollBar()
+    assert scrollbar.isVisible()  # the content really overflows
+    assert scrollbar.width() <= 8

@@ -56,14 +56,14 @@ A review of the finished build found these problems. The existing tests pass bec
 
 The images in `screenshots/` show layout problems that the geometry tests cannot see. For each item, add a test that checks the positions.
 
-- [ ] **E1. Empty home page.** "Open folder" and "Open ISO" sit at the far left, under a centered icon. Center them.
-- [ ] **E2. Disc page.** The name, facts and buttons are spread over the full height with large gaps. Group them, 8 to 16 px apart, vertically centered while the title list is closed and at the top when it is open.
-- [ ] **E3. Disc page buttons.** "Disc menu" and "All titles" stretch across the window. Give them their natural width and place them in one row, below the main button's row.
-- [ ] **E4. Title list.** Rows are cramped. Make them at least 36 px high with 12 px side padding. Write "1 chapter", not "1 chapters". The "Show short titles" box is almost invisible; give it a clear border and check mark.
-- [ ] **E5. Icons are too small.** They are drawn at about 12 px inside 36 px buttons. Set `setIconSize(QSize(24, 24))`. Center the Back button in the top bar, and center the volume slider with its neighbors.
-- [ ] **E6. First focus.** The settings button has the focus ring at startup. Focus the main button instead: "Play movie" or "Open folder".
-- [ ] **E7. Popups.** The subtitle popup scrolls although there is room, and uses an old-style scrollbar. Size popups to their content, up to the available height, and style the scrollbar as a thin bar without arrows.
-- [ ] **E8. Settings, Disc support.** Align the labels and fields in columns, and capitalize "Key file".
+- [x] **E1. Empty home page.** "Open folder" and "Open ISO" sit at the far left, under a centered icon. Center them.
+- [x] **E2. Disc page.** The name, facts and buttons are spread over the full height with large gaps. Group them, 8 to 16 px apart, vertically centered while the title list is closed and at the top when it is open.
+- [x] **E3. Disc page buttons.** "Disc menu" and "All titles" stretch across the window. Give them their natural width and place them in one row, below the main button's row.
+- [x] **E4. Title list.** Rows are cramped. Make them at least 36 px high with 12 px side padding. Write "1 chapter", not "1 chapters". The "Show short titles" box is almost invisible; give it a clear border and check mark.
+- [x] **E5. Icons are too small.** They are drawn at about 12 px inside 36 px buttons. Set `setIconSize(QSize(24, 24))`. Center the Back button in the top bar, and center the volume slider with its neighbors.
+- [x] **E6. First focus.** The settings button has the focus ring at startup. Focus the main button instead: "Play movie" or "Open folder".
+- [x] **E7. Popups.** The subtitle popup scrolls although there is room, and uses an old-style scrollbar. Size popups to their content, up to the available height, and style the scrollbar as a thin bar without arrows.
+- [x] **E8. Settings, Disc support.** Align the labels and fields in columns, and capitalize "Key file".
 
 ## Finish
 

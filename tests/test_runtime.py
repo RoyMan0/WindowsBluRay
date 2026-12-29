@@ -84,13 +84,13 @@ def test_status_reports_every_component(app_dir: Path) -> None:
         "libmpv",
         "AACS library",
         "BD+ library",
-        "key file",
+        "Key file",
         "Java",
         "BD-J jar",
     }
     # Nothing is installed in the empty app dir.
     assert rows["libmpv"].found is False
-    assert rows["key file"].found is False
+    assert rows["Key file"].found is False
     assert rows["Java"].found is False
     assert rows["BD-J jar"].found is False
 
@@ -114,8 +114,8 @@ def test_status_key_file_chosen_first(app_dir: Path, tmp_path: Path) -> None:
     settings = Settings()
     settings.key_file = str(chosen)
     rows = {row.name: row for row in status(settings)}
-    assert rows["key file"].found is True
-    assert rows["key file"].path == str(chosen)
+    assert rows["Key file"].found is True
+    assert rows["Key file"].path == str(chosen)
 
 
 def test_status_key_file_default_location(
@@ -127,8 +127,8 @@ def test_status_key_file_default_location(
     aacs.mkdir()
     (aacs / "KEYDB.cfg").write_text("")
     rows = {row.name: row for row in status(Settings())}
-    assert rows["key file"].found is True
-    assert rows["key file"].path.endswith(str(Path("aacs") / "KEYDB.cfg"))
+    assert rows["Key file"].found is True
+    assert rows["Key file"].path.endswith(str(Path("aacs") / "KEYDB.cfg"))
 
 
 def test_status_java_and_jar(app_dir: Path, tmp_path: Path) -> None:

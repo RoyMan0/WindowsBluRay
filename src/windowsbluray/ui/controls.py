@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from bisect import bisect_right
 
-from PySide6.QtCore import QEvent, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -191,6 +191,7 @@ class TopBar(OverlayWindow):
         layout.setSpacing(theme.SPACING)
         self._back_button = QToolButton()
         self._back_button.setIcon(icons.icon("back", 24, theme.TEXT))
+        self._back_button.setIconSize(QSize(24, 24))  # FIXES E5
         self._back_button.setAccessibleName("Back")
         self._back_button.setToolTip("Back")
         no_focus(self._back_button)
@@ -300,6 +301,8 @@ class BottomBar(OverlayWindow):
     def _icon_button(self, icon_name: str, label: str, clicked: Signal) -> QToolButton:
         button = QToolButton()
         button.setIcon(icons.icon(icon_name, 24, theme.TEXT))
+        # FIXES E5: without this the icon draws at the 16 px default.
+        button.setIconSize(QSize(24, 24))
         button.setAccessibleName(label)
         button.setToolTip(label)
         no_focus(button)

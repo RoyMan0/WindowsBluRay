@@ -11,7 +11,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLabel,
+    QPushButton,
+    QTabWidget,
+    QWidget,
+)
 from pytestqt.qtbot import QtBot
 
 from windowsbluray import paths, runtime
@@ -171,7 +178,7 @@ def test_status_rows_come_from_runtime_status(
         lambda settings: [
             runtime.ComponentStatus("libmpv", True, "/opt/libmpv-2.dll"),
             runtime.ComponentStatus("AACS library", False),
-            runtime.ComponentStatus("key file", True, "", "load failed"),
+            runtime.ComponentStatus("Key file", True, "", "load failed"),
         ],
     )
     dialog._refresh_disc_support()
@@ -280,3 +287,67 @@ def test_open_log_folder_and_library_folder_buttons_exist(dialog: SettingsDialog
     labels = [button.text() for button in dialog.findChildren(QPushButton)]
     assert "Open log folder" in labels
     assert "Open library folder" in labels
+
+
+# --- Phase 15, FIXES E8: column alignment and the key file row -------------
+
+
+def _shown_page(dialog: SettingsDialog, index: int) -> QWidget:
+    """Show the dialog, switch to tab ``index`` and let the layout run."""
+    tabs = dialog.findChild(QTabWidget)
+    assert tabs is not None
+    dialog.resize(680, 520)
+    dialog.show()
+    QApplication.processEvents()
+    tabs.setCurrentIndex(index)
+    QApplication.processEvents()
+    return tabs.widget(index)
+
+
+def _labels_by_text(page: QWidget) -> dict[str, QLabel]:
+    return {label.text(): label for label in page.findChildren(QLabel) if label.text()}
+
+
+def test_playback_tab_aligns_labels_and_fields(dialog: SettingsDialog) -> None:
+    """E8: the Playback tab's rows did not line up — each combo started at
+    its own offset after its label. The labels now share one column and
+    the combos the next."""
+    page = _shown_page(dialog, 0)
+    labels = _labels_by_text(page)
+    assert labels["Quality"].x() == labels["Deinterlacing"].x()
+    assert dialog._quality_combo.x() == dialog._deint_combo.x()
+    assert dialog._quality_combo.x() > labels["Quality"].x()
+
+
+def test_audio_tab_aligns_labels_and_fields(dialog: SettingsDialog) -> None:
+    """E8: the Audio tab's three labelled rows now share their columns."""
+    page = _shown_page(dialog, 1)
+    labels = _labels_by_text(page)
+    assert (
+        labels["Preferred audio language"].x()
+        == labels["Preferred subtitle language"].x()
+        == labels["Subtitle brightness"].x()
+    )
+    assert (
+        dialog._audio_language.x() == dialog._subtitle_language.x() == dialog._brightness_slider.x()
+    )
+
+
+def test_disc_tab_aligns_labels_and_fields(dialog: SettingsDialog) -> None:
+    """E8: the Disc support tab's three path rows now line up: one label
+    column, one field column, and the Browse buttons aligned."""
+    page = _shown_page(dialog, 2)
+    labels = _labels_by_text(page)
+    assert labels["Key file"].x() == labels["Java folder"].x() == labels["BD-J jar"].x()
+    assert dialog._key_file_edit.x() == dialog._java_home_edit.x() == dialog._bdj_jar_edit.x()
+    browse = [button for button in page.findChildren(QPushButton) if button.text() == "Browse..."]
+    assert len(browse) == 3
+    assert browse[0].x() == browse[1].x() == browse[2].x()
+
+
+def test_disc_support_capitalises_the_key_file_row(dialog: SettingsDialog) -> None:
+    """E8: the Disc support status row read a lowercase "key file"; it is
+    capitalised to match the dialog's own "Key file" label."""
+    texts = [widget.text() for widget in dialog.findChildren(QLabel)]
+    assert any(text.startswith("Key file:") for text in texts)
+    assert not any(text.startswith("key file:") for text in texts)

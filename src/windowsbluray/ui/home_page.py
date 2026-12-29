@@ -9,15 +9,16 @@ signals, and the main window decides what the player does.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSpacerItem,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -28,6 +29,7 @@ from windowsbluray import timefmt
 from windowsbluray.disc.models import DiscInfo, MenuKind, Title
 from windowsbluray.disc.scanner import visible_titles
 from windowsbluray.ui import icons, theme
+from windowsbluray.ui.check_box import VisibleCheckBox
 
 NO_DISC_MESSAGE = "Insert a Blu-ray disc"
 SCANNING_MESSAGE = "Reading disc..."
@@ -73,6 +75,7 @@ class HomePage(QWidget):
         top.addStretch(1)
         self._settings_button = QToolButton()
         self._settings_button.setIcon(icons.icon("settings", 24, theme.TEXT_DIM))
+        self._settings_button.setIconSize(QSize(24, 24))  # FIXES E5
         self._settings_button.setAccessibleName("Settings")
         self._settings_button.setToolTip("Settings")
         self._settings_button.clicked.connect(self.settings_requested)
@@ -103,7 +106,9 @@ class HomePage(QWidget):
         self._scan_error.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._scan_error.setVisible(False)
         layout.addWidget(self._scan_error)
+        # FIXES E1: the pair is centred under the icon, not at the left edge.
         self._open_row = QHBoxLayout()
+        self._open_row.addStretch(1)
         self._open_folder_button = QPushButton("Open folder")
         self._open_folder_button.clicked.connect(self.open_folder_requested)
         self._open_iso_button = QPushButton("Open ISO")
@@ -118,15 +123,28 @@ class HomePage(QWidget):
     def _build_disc_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setSpacing(theme.SPACING * 2)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(theme.SPACING)
+        # FIXES E2: the content is one compact group. Two stretch items
+        # absorb the empty space — while the title list is closed they
+        # centre the group vertically, and while it is open they are
+        # removed, so the group sits at the top with the list below it.
+        self._disc_layout = layout
+
+        group = QWidget()
+        self._disc_group = group
+        glayout = QVBoxLayout(group)
+        glayout.setContentsMargins(0, 0, 0, 0)
+        glayout.setSpacing(theme.SPACING * 2)  # 16 px, inside the 8-16 range
         self._disc_name = QLabel()
         self._disc_name.setProperty("role", "discName")
-        layout.addWidget(self._disc_name)
+        glayout.addWidget(self._disc_name)
         self._facts = QLabel()
         self._facts.setProperty("role", "facts")
-        layout.addWidget(self._facts)
+        glayout.addWidget(self._facts)
 
         actions = QHBoxLayout()
+        actions.setSpacing(theme.SPACING)
         self._play_button = QPushButton("Play movie")
         self._play_button.setProperty("role", "primary")
         self._play_button.clicked.connect(self.play_requested)
@@ -136,25 +154,36 @@ class HomePage(QWidget):
         actions.addWidget(self._play_button)
         actions.addWidget(self._start_over_button)
         actions.addStretch(1)
-        layout.addLayout(actions)
+        glayout.addLayout(actions)
 
+        # FIXES E3: "Disc menu" and "All titles" keep their natural width
+        # and share one row below the main button's row, instead of
+        # stretching across the whole window.
+        secondary = QHBoxLayout()
+        secondary.setSpacing(theme.SPACING)
         self._menu_button = QPushButton("Disc menu")
         self._menu_button.clicked.connect(self.menu_requested)
-        layout.addWidget(self._menu_button)
+        secondary.addWidget(self._menu_button)
+        self._all_titles_button = QPushButton("All titles")
+        self._all_titles_button.setCheckable(True)
+        self._all_titles_button.toggled.connect(self._on_all_titles_toggled)
+        secondary.addWidget(self._all_titles_button)
+        secondary.addStretch(1)
+        glayout.addLayout(secondary)
+
         self._bdj_message = QLabel(BDJ_NEEDS_JAVA)
         self._bdj_message.setProperty("role", "secondary")
         self._bdj_message.setWordWrap(True)
         self._bdj_message.setVisible(False)
-        layout.addWidget(self._bdj_message)
+        glayout.addWidget(self._bdj_message)
 
-        self._all_titles_button = QPushButton("All titles")
-        self._all_titles_button.setCheckable(True)
-        self._all_titles_button.toggled.connect(self._on_all_titles_toggled)
-        layout.addWidget(self._all_titles_button)
-        self._show_short = QCheckBox("Show short titles")
+        # FIXES E4: the check box draws its own clearly visible indicator.
+        self._show_short = VisibleCheckBox("Show short titles")
         self._show_short.setVisible(False)
         self._show_short.toggled.connect(self._on_show_short_toggled)
-        layout.addWidget(self._show_short)
+        glayout.addWidget(self._show_short)
+
+        layout.addWidget(group)
         self._title_list = QListWidget()
         self._title_list.setVisible(False)
         self._title_list.itemActivated.connect(self._on_title_activated)
@@ -166,7 +195,20 @@ class HomePage(QWidget):
         self._titles_pending.setWordWrap(True)
         self._titles_pending.setVisible(False)
         layout.addWidget(self._titles_pending)
+        self._set_disc_stretches(closed=True)
         return page
+
+    def _set_disc_stretches(self, closed: bool) -> None:
+        """FIXES E2: put the two stretch items around the group while the
+        title list is closed (they centre it), or remove them while it is
+        open (the group then sits at the top, the list fills below)."""
+        layout = self._disc_layout
+        for index in reversed(range(layout.count())):
+            if isinstance(layout.itemAt(index), QSpacerItem):
+                layout.takeAt(index)
+        if closed:
+            layout.insertStretch(0, 1)
+            layout.insertStretch(layout.indexOf(self._disc_group) + 1, 1)
 
     # --- public state -----------------------------------------------------
 
@@ -213,6 +255,22 @@ class HomePage(QWidget):
 
     # --- rendering --------------------------------------------------------
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        # FIXES E6: the settings button is the first widget in the tab
+        # order, so it would own the startup focus ring; the main button
+        # of the shown page takes it instead.
+        self._focus_main_button()
+
+    def _focus_main_button(self) -> None:
+        """FIXES E6: focus the main button of the shown page — "Open
+        folder" on the empty page, "Play movie" on the disc page."""
+        if self._stack.currentIndex() == 0:
+            if self._open_folder_button.isVisible():
+                self._open_folder_button.setFocus()
+        elif self._stack.currentIndex() == 1:
+            self._play_button.setFocus()
+
     def _refresh(self) -> None:
         if self._scanning:
             self._stack.setCurrentIndex(0)
@@ -225,6 +283,7 @@ class HomePage(QWidget):
             self._empty_message.setText(NO_DISC_MESSAGE)
             self._open_folder_button.setVisible(True)
             self._open_iso_button.setVisible(True)
+            self._focus_main_button()
             return
         info = self._info
         self._stack.setCurrentIndex(1)
@@ -239,6 +298,7 @@ class HomePage(QWidget):
             self._play_button.setText("Play movie")
             self._start_over_button.setVisible(False)
         self._refresh_menu(info)
+        self._focus_main_button()
 
     def _refresh_menu(self, info: DiscInfo) -> None:
         if info.menu is MenuKind.NONE:
@@ -282,7 +342,9 @@ class HomePage(QWidget):
         if title.chapters:
             # FIXES B8: titles built from an ISO's editions carry no chapter
             # information; an unknown part is left out, never shown as 0.
-            parts.append(f"{len(title.chapters)} chapters")
+            # FIXES E4: a single chapter is singular.
+            count = len(title.chapters)
+            parts.append(f"{count} chapter" if count == 1 else f"{count} chapters")
         parts.append(f"#{title.playlist:05d}")
         return " · ".join(parts)
 
@@ -293,6 +355,8 @@ class HomePage(QWidget):
             return
         self._titles = visible_titles(self._info.titles, self._show_short.isChecked())
         for title in self._titles:
+            # FIXES E4: the stylesheet (theme.py) keeps every row at least
+            # 36 px high with 12 px of side padding.
             self._title_list.addItem(self._title_line(title))
 
     # --- handlers ---------------------------------------------------------
@@ -310,6 +374,9 @@ class HomePage(QWidget):
         self._title_list.setVisible(checked and has_titles)
         self._titles_pending.setVisible(checked and not has_titles)
         self._show_short.setVisible(checked and has_titles)
+        # FIXES E2: the stretches centre the group while the list is closed
+        # and are removed while it is open, so the group sits at the top.
+        self._set_disc_stretches(closed=not checked)
 
     def _on_show_short_toggled(self, _checked: bool) -> None:
         self._rebuild_list()

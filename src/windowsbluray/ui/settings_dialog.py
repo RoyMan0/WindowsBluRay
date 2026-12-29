@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -78,6 +79,18 @@ def _make_combo(items: tuple[tuple[str, str], ...], value: str) -> QComboBox:
     return combo
 
 
+def _grid_page() -> tuple[QWidget, QGridLayout]:
+    """A tab page whose labels sit in column 0 and fields in column 1
+    (FIXES E8), so the rows line up in columns instead of each starting
+    at its own offset."""
+    page = QWidget()
+    grid = QGridLayout(page)
+    grid.setHorizontalSpacing(theme.SPACING * 2)
+    grid.setVerticalSpacing(theme.SPACING)
+    grid.setColumnStretch(1, 1)
+    return page, grid
+
+
 class SettingsDialog(QDialog):
     """The four-tab settings dialog. It edits ``settings`` in place."""
 
@@ -117,45 +130,36 @@ class SettingsDialog(QDialog):
     # --- playback ---------------------------------------------------------
 
     def _build_playback_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(theme.SPACING)
+        page, grid = _grid_page()
 
-        quality_row = QHBoxLayout()
-        quality_label = QLabel("Quality")
-        quality_row.addWidget(quality_label)
         self._quality_combo = _make_combo(self.QUALITY_ITEMS, self._settings.quality)
         self._quality_combo.setAccessibleName("Quality")
         self._quality_combo.currentIndexChanged.connect(self._on_quality_changed)
-        quality_row.addWidget(self._quality_combo)
-        quality_row.addStretch(1)
-        layout.addLayout(quality_row)
+        grid.addWidget(QLabel("Quality"), 0, 0)
+        grid.addWidget(self._quality_combo, 0, 1)
 
         self._hwdec_check = QCheckBox("Hardware decoding (applies after restart)")
         self._hwdec_check.setChecked(self._settings.hardware_decoding)
         self._hwdec_check.toggled.connect(self._on_hwdec_toggled)
-        layout.addWidget(self._hwdec_check)
+        grid.addWidget(self._hwdec_check, 1, 0, 1, 2)
 
-        deint_row = QHBoxLayout()
-        deint_row.addWidget(QLabel("Deinterlacing"))
         self._deint_combo = _make_combo(self.DEINTERLACE_ITEMS, self._settings.deinterlace)
         self._deint_combo.setAccessibleName("Deinterlacing")
         self._deint_combo.currentIndexChanged.connect(self._on_deinterlace_changed)
-        deint_row.addWidget(self._deint_combo)
-        deint_row.addStretch(1)
-        layout.addLayout(deint_row)
+        grid.addWidget(QLabel("Deinterlacing"), 2, 0)
+        grid.addWidget(self._deint_combo, 2, 1)
 
         self._resume_check = QCheckBox("Remember playback position")
         self._resume_check.setChecked(self._settings.resume_enabled)
         self._resume_check.toggled.connect(self._on_resume_toggled)
-        layout.addWidget(self._resume_check)
+        grid.addWidget(self._resume_check, 3, 0, 1, 2)
 
         self._start_menu_check = QCheckBox("Start with disc menu")
         self._start_menu_check.setChecked(self._settings.start_with_menu)
         self._start_menu_check.toggled.connect(self._on_start_menu_toggled)
-        layout.addWidget(self._start_menu_check)
+        grid.addWidget(self._start_menu_check, 4, 0, 1, 2)
 
-        layout.addStretch(1)
+        grid.setRowStretch(5, 1)
         return page
 
     def _on_quality_changed(self, _index: int) -> None:
@@ -180,42 +184,34 @@ class SettingsDialog(QDialog):
     # --- audio and subtitles ---------------------------------------------
 
     def _build_audio_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(theme.SPACING)
+        page, grid = _grid_page()
 
-        audio_row = QHBoxLayout()
-        audio_row.addWidget(QLabel("Preferred audio language"))
         self._audio_language = QLineEdit(self._settings.audio_language)
         self._audio_language.setAccessibleName("Preferred audio language")
         self._audio_language.textChanged.connect(self._on_audio_language)
-        audio_row.addWidget(self._audio_language)
-        layout.addLayout(audio_row)
+        grid.addWidget(QLabel("Preferred audio language"), 0, 0)
+        grid.addWidget(self._audio_language, 0, 1)
 
-        sub_row = QHBoxLayout()
-        sub_row.addWidget(QLabel("Preferred subtitle language"))
         self._subtitle_language = QLineEdit(self._settings.subtitle_language)
         self._subtitle_language.setAccessibleName("Preferred subtitle language")
         self._subtitle_language.textChanged.connect(self._on_subtitle_language)
-        sub_row.addWidget(self._subtitle_language)
-        layout.addLayout(sub_row)
+        grid.addWidget(QLabel("Preferred subtitle language"), 1, 0)
+        grid.addWidget(self._subtitle_language, 1, 1)
 
         self._passthrough_check = QCheckBox("Passthrough")
         self._passthrough_check.setChecked(self._settings.passthrough)
         self._passthrough_check.toggled.connect(self._on_passthrough_toggled)
-        layout.addWidget(self._passthrough_check)
+        grid.addWidget(self._passthrough_check, 2, 0, 1, 2)
         passthrough_note = QLabel(PASSTOOLTIP)
         passthrough_note.setProperty("role", "secondary")
         passthrough_note.setWordWrap(True)
-        layout.addWidget(passthrough_note)
+        grid.addWidget(passthrough_note, 3, 0, 1, 2)
 
         self._subs_on_check = QCheckBox("Subtitles on by default")
         self._subs_on_check.setChecked(self._settings.subtitles_on)
         self._subs_on_check.toggled.connect(self._on_subs_on_toggled)
-        layout.addWidget(self._subs_on_check)
+        grid.addWidget(self._subs_on_check, 4, 0, 1, 2)
 
-        brightness_row = QHBoxLayout()
-        brightness_row.addWidget(QLabel("Subtitle brightness"))
         self._brightness_slider = QSlider(Qt.Orientation.Horizontal)
         self._brightness_slider.setRange(MIN_BRIGHTNESS_NITS, MAX_BRIGHTNESS_NITS)
         self._brightness_slider.setValue(
@@ -223,15 +219,15 @@ class SettingsDialog(QDialog):
         )
         self._brightness_slider.setAccessibleName("Subtitle brightness")
         self._brightness_slider.valueChanged.connect(self._on_brightness_changed)
-        brightness_row.addWidget(self._brightness_slider, 1)
         self._brightness_value = QLabel()
         self._brightness_value.setProperty("role", "secondary")
         self._brightness_value.setFixedWidth(40)
         self._brightness_value.setText(str(self._brightness_slider.value()))
-        brightness_row.addWidget(self._brightness_value)
-        layout.addLayout(brightness_row)
+        grid.addWidget(QLabel("Subtitle brightness"), 5, 0)
+        grid.addWidget(self._brightness_slider, 5, 1)
+        grid.addWidget(self._brightness_value, 5, 2)
 
-        layout.addStretch(1)
+        grid.setRowStretch(6, 1)
         return page
 
     def _on_audio_language(self, text: str) -> None:
@@ -255,65 +251,63 @@ class SettingsDialog(QDialog):
     # --- disc support ------------------------------------------------------
 
     def _build_disc_page(self) -> QWidget:
-        page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(theme.SPACING)
+        page, grid = _grid_page()
 
         intro = QLabel(DISC_SUPPORT_TEXT)
         intro.setWordWrap(True)
-        layout.addWidget(intro)
+        grid.addWidget(intro, 0, 0, 1, 3)
         note = QLabel(RESTART_TEXT)
         note.setProperty("role", "secondary")
-        layout.addWidget(note)
+        grid.addWidget(note, 1, 0, 1, 3)
 
         self._status_layout = QVBoxLayout()
         self._status_layout.setSpacing(theme.SPACING // 2)
-        layout.addLayout(self._status_layout)
+        grid.addLayout(self._status_layout, 2, 0, 1, 3)
 
         self._key_file_edit = self._add_path_row(
-            layout, "Key file", self._settings.key_file, self._pick_key_file, self._on_key_file
+            grid, 3, "Key file", self._settings.key_file, self._pick_key_file, self._on_key_file
         )
         self._java_home_edit = self._add_path_row(
-            layout,
+            grid,
+            4,
             "Java folder",
             self._settings.java_home,
             self._pick_java_folder,
             self._on_java_home,
         )
         self._bdj_jar_edit = self._add_path_row(
-            layout, "BD-J jar", self._settings.bdj_jar, self._pick_bdj_jar, self._on_bdj_jar
+            grid, 5, "BD-J jar", self._settings.bdj_jar, self._pick_bdj_jar, self._on_bdj_jar
         )
 
         open_libs = QPushButton("Open library folder")
         open_libs.setAccessibleName("Open library folder")
         open_libs.clicked.connect(lambda: self._open_path(paths.libs_dir()))
-        libs_row = QHBoxLayout()
-        libs_row.addWidget(open_libs)
-        libs_row.addStretch(1)
-        layout.addLayout(libs_row)
+        grid.addWidget(open_libs, 6, 0, 1, 3)
 
-        layout.addStretch(1)
+        grid.setRowStretch(7, 1)
         return page
 
     def _add_path_row(
         self,
-        layout: QVBoxLayout,
+        grid: QGridLayout,
+        row: int,
         label: str,
         value: str,
         pick: Callable[[], None],
         on_text: Callable[[str], None],
     ) -> QLineEdit:
-        row = QHBoxLayout()
-        row.addWidget(QLabel(label))
+        """One Disc support path row: the label in column 0, the edit in
+        the stretched column 1 and the Browse button in column 2, so the
+        rows line up (FIXES E8)."""
+        grid.addWidget(QLabel(label), row, 0)
         edit = QLineEdit(value)
         edit.setAccessibleName(label)
         edit.textChanged.connect(on_text)
-        row.addWidget(edit, 1)
+        grid.addWidget(edit, row, 1)
         button = QPushButton("Browse...")
         button.setAccessibleName(label)
         button.clicked.connect(pick)
-        row.addWidget(button)
-        layout.addLayout(row)
+        grid.addWidget(button, row, 2)
         return edit
 
     def _on_key_file(self, text: str) -> None:

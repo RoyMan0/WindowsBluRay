@@ -8,12 +8,14 @@ that every overlay control uses NoFocus.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 from pytestqt.qtbot import QtBot
 
+from windowsbluray.ui import theme
 from windowsbluray.ui.controls import (
     BOTTOM_BAR_HEIGHT,
     TOP_BAR_HEIGHT,
@@ -21,6 +23,15 @@ from windowsbluray.ui.controls import (
     SeekBar,
     TopBar,
 )
+
+
+@pytest.fixture
+def themed(qapp: QApplication) -> Iterator[None]:
+    """The real application stylesheet, restored afterwards. The bars only
+    reach their real sizes under it (FIXES E5)."""
+    qapp.setStyleSheet(theme.stylesheet())
+    yield
+    qapp.setStyleSheet("")
 
 
 def make_seek(qtbot: QtBot) -> SeekBar:
@@ -259,3 +270,61 @@ def test_seek_bar_chapters_reach_the_widget(qtbot: QtBot) -> None:
     bar = make_bottom_bar(qtbot)
     bar.set_chapters([0.0, 30.0])
     assert bar.seek._chapters == [0.0, 30.0]
+
+
+# --- Phase 15, FIXES E5: icon sizes and centring ----------------------------
+
+TRANSPORT_BUTTONS = (
+    "prev_button",
+    "back10_button",
+    "play_button",
+    "forward10_button",
+    "next_button",
+    "mute_button",
+    "audio_button",
+    "subtitle_button",
+    "chapters_button",
+    "more_button",
+    "fullscreen_button",
+)
+
+
+def test_icon_buttons_draw_24px_icons(qtbot: QtBot) -> None:
+    """E5: the icons drew at about 12 px inside 36 px buttons — the
+    default 16 px icon size scaled the 24 px pixmap down. Every icon
+    button sets a 24 px icon size."""
+    top = make_top_bar(qtbot)
+    bottom = make_bottom_bar(qtbot)
+    buttons: list[QToolButton] = [top._back_button]
+    buttons.extend(getattr(bottom, name) for name in TRANSPORT_BUTTONS)
+    for button in buttons:
+        assert button.iconSize() == QSize(24, 24), button.accessibleName()
+
+
+def test_back_button_is_centred_in_the_top_bar(qtbot: QtBot, themed: None) -> None:
+    """E5: the oversized Back button overflowed the top bar and its icon
+    sat below the centre. The button is centred in the bar and fits
+    inside it."""
+    bar = make_top_bar(qtbot)
+    bar.resize(400, TOP_BAR_HEIGHT)
+    bar.show()
+    QApplication.processEvents()
+    button = bar._back_button
+    centre = button.y() + button.height() / 2
+    assert abs(centre - bar.height() / 2) <= 2
+    assert button.y() >= 0  # no overflow above the bar
+    assert button.y() + button.height() <= bar.height()  # nor below it
+
+
+def test_volume_slider_is_centred_with_its_neighbours(qtbot: QtBot, themed: None) -> None:
+    """E5: the volume slider did not line up with the transport buttons.
+    Its centre sits on the same horizontal line as the play button's."""
+    bar = make_bottom_bar(qtbot)
+    bar.resize(800, BOTTOM_BAR_HEIGHT)
+    bar.show()
+    QApplication.processEvents()
+    slider = bar._volume_slider
+    play = bar.play_button
+    slider_centre = slider.y() + slider.height() / 2
+    play_centre = play.y() + play.height() / 2
+    assert abs(slider_centre - play_centre) <= 2

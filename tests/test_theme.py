@@ -52,3 +52,27 @@ def test_stylesheet_uses_the_font_and_radius() -> None:
     qss = theme.stylesheet()
     assert "Segoe UI Variable" in qss
     assert f"border-radius: {theme.RADIUS}px" in qss
+
+
+def test_stylesheet_gives_the_check_box_indicator_a_border() -> None:
+    """FIXES E4: the check box indicator has a clear border and an accent
+    checked state, and list items get 12 px of side padding (the 36 px
+    row height is checked by the rendered geometry in test_home_page.py)."""
+    qss = theme.stylesheet()
+    assert "QCheckBox::indicator" in qss
+    assert f"border: 1px solid {theme.LINE}" in qss
+    assert "QCheckBox::indicator:checked {" in qss
+    assert f"background: {theme.ACCENT}" in qss
+    assert f"padding-left: {theme.SPACING + 4}px" in qss  # 12 px, list items
+
+
+def test_stylesheet_styles_a_thin_arrow_less_scrollbar() -> None:
+    """FIXES E7: the popup scrollbar is a thin bar without arrows."""
+    qss = theme.stylesheet()
+    assert "QScrollBar:vertical" in qss
+    assert "QScrollBar::handle:vertical" in qss
+    # The arrow buttons and the page areas are removed.
+    assert "QScrollBar::add-line:vertical" in qss
+    assert "QScrollBar::sub-line:vertical" in qss
+    assert "QScrollBar::add-page:vertical" in qss
+    assert "QScrollBar::sub-page:vertical" in qss

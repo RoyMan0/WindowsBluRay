@@ -44,6 +44,10 @@ SECONDARY_SIZE = 12
 SPACING = 8
 RADIUS = 8
 CONTROL_MIN_HEIGHT = 36
+# The drawn size of a check box's indicator (FIXES E4). The stylesheet
+# gives it a 1 px border on each side, so its content is two pixels
+# smaller; the check box widget paints its check mark at this total size.
+CHECK_INDICATOR = 18
 
 
 def stylesheet() -> str:
@@ -116,8 +120,8 @@ QToolButton {{
     border: none;
     border-radius: {RADIUS}px;
     padding: {SPACING}px;
-    min-width: {CONTROL_MIN_HEIGHT}px;
-    min-height: {CONTROL_MIN_HEIGHT}px;
+    min-width: {CONTROL_MIN_HEIGHT - SPACING * 2}px;
+    min-height: {CONTROL_MIN_HEIGHT - SPACING * 2}px;
 }}
 QToolButton:hover {{
     background-color: {SURFACE_HOVER};
@@ -132,6 +136,20 @@ QCheckBox {{
 QCheckBox:focus {{
     color: {TEXT};
 }}
+QCheckBox::indicator {{
+    width: {CHECK_INDICATOR - 2}px;
+    height: {CHECK_INDICATOR - 2}px;
+    border: 1px solid {LINE};
+    border-radius: {RADIUS / 2}px;
+    background: {SURFACE};
+}}
+QCheckBox::indicator:hover {{
+    border: 1px solid {TEXT_DIM};
+}}
+QCheckBox::indicator:checked {{
+    background: {ACCENT};
+    border: 1px solid {ACCENT};
+}}
 QListWidget, QComboBox {{
     background-color: {SURFACE};
     color: {TEXT};
@@ -142,6 +160,11 @@ QListWidget, QComboBox {{
 }}
 QListWidget:focus, QComboBox:focus {{
     border: 2px solid {ACCENT};
+}}
+QListWidget::item {{
+    padding-left: {SPACING + 4}px;
+    padding-right: {SPACING + 4}px;
+    min-height: {CONTROL_MIN_HEIGHT}px;
 }}
 QListWidget::item:hover, QComboBox:hover {{
     background-color: {SURFACE_HOVER};
@@ -186,6 +209,28 @@ QScrollArea[role="menu"] {{
 }}
 QScrollArea[role="menu"] > QWidget, QScrollArea[role="menu"] > QWidget > QWidget {{
     background: transparent;
+}}
+QScrollBar:vertical {{
+    background: transparent;
+    width: 6px;
+    margin: 0;
+}}
+QScrollBar::handle:vertical {{
+    background: {LINE};
+    border-radius: 3px;
+    min-height: 24px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {TEXT_DIM};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0;
+    width: 0;
+    background: none;
+    border: none;
+}}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: none;
 }}
 QSlider::groove:horizontal {{
     height: 4px;

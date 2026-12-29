@@ -125,13 +125,13 @@ def _key_file_status(settings: Settings) -> ComponentStatus:
     """Where the key file is, without ever opening it."""
     chosen = (settings.key_file or "").strip()
     if chosen and Path(chosen).is_file():
-        return ComponentStatus("key file", True, chosen)
+        return ComponentStatus("Key file", True, chosen)
     appdata = os.environ.get("APPDATA", "").strip()
     if appdata:
         default = Path(appdata) / "aacs" / "KEYDB.cfg"
         if default.is_file():
-            return ComponentStatus("key file", True, str(default))
-    return ComponentStatus("key file", False)
+            return ComponentStatus("Key file", True, str(default))
+    return ComponentStatus("Key file", False)
 
 
 def status(settings: Settings) -> list[ComponentStatus]:

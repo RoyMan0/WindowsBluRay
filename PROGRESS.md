@@ -20,11 +20,53 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 12, fixes B7 to B11
 - [x] Phase 13, fixes C
 - [x] Phase 14, fixes D
-- [ ] Phase 15, fixes E
+- [x] Phase 15, fixes E
 - [ ] Phase 16, fixes final check
 
 ## Decisions
 
+- Phase 15 plan, decided up front: `FIXES.md` Part E items E1 to E8 only.
+  Same workflow as Phases 10 to 14: a failing position test first, then the
+  fix, then the box in `FIXES.md` is ticked. The rendered screenshots were
+  analysed programmatically (this session cannot view images) to confirm each
+  problem: the empty page's Open buttons sit at x≈33 under a centred icon
+  (E1); the disc page's name, facts and buttons are stretched over the full
+  height (E2) with "Disc menu" and "All titles" spanning x 33..1146 (E3);
+  the control icons render about 5–12 px because the QToolButton rule gives
+  a 36 px content box plus 16 px padding, so every icon button is 52 px and
+  overflows the 40 px of the top bar, pushing the Back button off centre
+  (E5); the subtitle popup is sized from `content_height()`, which uses the
+  row `sizeHint()` and so underestimates the 36 px minimum row height, making
+  the popup scroll although there is room (E7); the settings labels and
+  fields start at different x positions (E8). The fixes: centre the Open
+  buttons; group the disc-page content with 8–16 px spacing, vertically
+  centred while the title list is closed and at the top when it is open, with
+  "Disc menu" and "All titles" at natural width in one row below the main
+  button row; title rows at least 36 px with 12 px side padding, "1 chapter"
+  in the singular, and a bordered checkbox with a check mark; `setIconSize`
+  24 px on every icon button plus a QToolButton minimum that fits the bar;
+  the home page focuses "Open folder" or "Play movie" instead of leaving the
+  ring on the settings button; popups sized to their content up to the
+  available height with a thin arrow-less scrollbar; the settings pages
+  aligned in label/field columns with "Key file" capitalised.
+- Phase 15 implementation notes, recorded as the work landed. E4 adds one
+  new module, `ui/check_box.py`, holding `VisibleCheckBox` — a `QCheckBox`
+  that paints its own check mark over the stylesheet's bordered indicator.
+  This follows the Phase 5 precedent of `surface.py`: a widget that is not
+  part of the section 4 layout lives in its own module. The mark has to be
+  drawn because QSS `image: url(data:...)` parses but never renders in this
+  Qt build, and giving the indicator a border suppresses the native glyph.
+  `home_page.py` is now about 387 lines and `settings_dialog.py` about 398,
+  past the 350 guideline, each still one cohesive view for the reasons
+  recorded in Phases 5 and 6; E7 leaves `track_menu.py` at about 488. E5
+  lowers the QToolButton minimum to `CONTROL_MIN_HEIGHT - SPACING * 2`, a
+  20 px content box plus 16 px of padding — the 36 px the QPushButton rule
+  already gives — so a 24 px icon no longer overflows the 40 px of the top
+  bar. E8 capitalises the runtime component name: the Disc support row read
+  a lowercase "key file" while the dialog's own label was already "Key
+  file", so `runtime.ComponentStatus` now reads "Key file" — sentence case,
+  like "AACS library", "BD+ library" and "BD-J jar" — and the dialog label
+  and file-dialog title, already "Key file", are unchanged.
 - The Linux development machine runs Python 3.14.4. All pinned dependencies
   install and all tests pass on it; the code itself targets `>=3.12` per the plan.
 - `tools/check_public.py` builds its banned patterns from joined pieces so the
@@ -658,6 +700,30 @@ exception, FFmpeg is GPL as built into the bundled libmpv — and the stale
 (the real frame offset, the real `OSError`, the real END_FILE arrival) still
 needs a Windows check; everything here runs against stubs and the offscreen
 platform.
+
+Phase 15, fixes E, is complete: `.venv/bin/python tools/check.py` passes
+with 742 tests. Every item got a failing position test first, written against
+the rendered screenshots that were analysed programmatically (this session
+cannot view images): E1 the empty home page's "Open folder" and "Open ISO"
+row is centred with stretches on both sides; E2 the disc page's name, facts
+and buttons are grouped into one compact block, vertically centred with 16 px
+of spacing while the title list is closed and at the top when it is open; E3
+"Disc menu" and "All titles" sit at their natural width in one row below the
+main button; E4 the title rows are at least 36 px high with 12 px of side
+padding, the chapter count reads "1 chapter" in the singular, and the "Show
+short titles" box is a `VisibleCheckBox` with a bordered indicator and a
+drawn check mark; E5 every icon button draws a 24 px icon and the QToolButton
+minimum no longer overflows the bars, so the Back button is centred in the
+top bar and the volume slider lines up with the transport buttons; E6 the
+home page focuses "Open folder" or "Play movie" instead of leaving the ring
+on the settings button; E7 the popups size to their content, up to the
+available height, from the rows' effective heights, so a popup with room no
+longer scrolls, and the scrollbar is a thin bar without arrows; E8 the
+settings pages align their labels and fields in columns and the Disc support
+row reads "Key file". These are appearance fixes verified with geometry and
+pixel tests on the offscreen platform; the rendered look on real Windows
+(font metrics, DPI scaling and the native widget sizes behind the stylesheet)
+still needs a Windows check.
 
 ## Known issues
 

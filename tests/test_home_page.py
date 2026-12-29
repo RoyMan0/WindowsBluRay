@@ -7,6 +7,11 @@ needed.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
+import pytest
+from PySide6.QtCore import QPoint, QSize
+from PySide6.QtWidgets import QApplication, QWidget
 from pytestqt.qtbot import QtBot
 
 from windowsbluray.disc.models import (
@@ -18,6 +23,8 @@ from windowsbluray.disc.models import (
     Title,
     VideoStream,
 )
+from windowsbluray.ui import theme
+from windowsbluray.ui.check_box import VisibleCheckBox
 from windowsbluray.ui.home_page import TITLES_PENDING_MESSAGE, HomePage
 
 
@@ -198,6 +205,16 @@ def test_title_line_omits_unknown_chapters(qtbot: QtBot) -> None:
     assert "#00800" in line
 
 
+def test_title_line_uses_the_singular_for_one_chapter(qtbot: QtBot) -> None:
+    """E4: a title with a single chapter says "1 chapter", not "1 chapters"."""
+    home = make_home(qtbot)
+    home.set_disc(make_disc(titles=(make_title(playlist=800, chapters=1),)))
+    home._all_titles_button.click()
+    line = home._title_list.item(0).text()
+    assert "1 chapter" in line
+    assert "1 chapters" not in line
+
+
 def test_show_short_includes_short_titles(qtbot: QtBot) -> None:
     home = make_home(qtbot)
     home.set_disc(
@@ -348,3 +365,177 @@ def test_settings_button_emits(qtbot: QtBot) -> None:
     home.settings_requested.connect(lambda: fired.append(True))
     home._settings_button.click()
     assert fired == [True]
+
+
+# --- Phase 15, FIXES E1: the empty page is centred -------------------------
+
+
+def test_open_buttons_are_centred(qtbot: QtBot) -> None:
+    """E1: "Open folder" and "Open ISO" sat at the far left under the
+    centred icon; the pair must be centred on the empty page."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)  # the stretch only shows at a realistic width
+    qtbot.waitExposed(home)
+    page = home._stack.widget(0)
+    folder = home._open_folder_button
+    iso = home._open_iso_button
+    left_gap = folder.x()
+    right_gap = page.width() - (iso.x() + iso.width())
+    assert left_gap > 4 * theme.SPACING  # not hugging the left edge any more
+    assert abs(left_gap - right_gap) <= 2  # equal gaps: the pair is centred
+    centre = (folder.x() + iso.x() + iso.width()) / 2
+    assert abs(centre - page.width() / 2) <= 2
+
+
+# --- Phase 15, FIXES E2 and E3: the disc page is a grouped, compact column --
+
+
+def _pos(widget: QWidget, reference: QWidget, bottom: bool = False) -> int:
+    """The widget's top (or bottom) edge in ``reference`` coordinates."""
+    point = widget.mapTo(reference, QPoint(0, widget.height() if bottom else 0))
+    return point.y()
+
+
+def test_disc_page_content_is_a_compact_centred_group(qtbot: QtBot) -> None:
+    """E2: the name, facts and buttons were stretched over the full height
+    with large gaps. They form one compact group, 8 to 16 px apart, and the
+    group is vertically centred while the title list is closed."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    qtbot.waitExposed(home)
+    page = home._stack.widget(1)
+    name = home._disc_name
+    facts = home._facts
+    play = home._play_button
+    titles = home._all_titles_button
+    top = _pos(name, page)
+    bottom = _pos(titles, page, bottom=True)
+    # Grouped: the whole column is compact, not spread over the page.
+    assert bottom - top < page.height() // 2
+    # The members sit 8 to 16 px apart.
+    for gap in (
+        _pos(facts, page) - _pos(name, page, bottom=True),
+        _pos(play, page) - _pos(facts, page, bottom=True),
+        _pos(titles, page) - _pos(play, page, bottom=True),
+    ):
+        assert theme.SPACING <= gap <= 2 * theme.SPACING
+    # Centred while the title list is closed.
+    assert abs((top + bottom) / 2 - page.height() / 2) <= 2 * theme.SPACING
+
+
+def test_disc_page_group_sits_at_the_top_when_the_titles_open(qtbot: QtBot) -> None:
+    """E2: with the title list open, the group moves to the top and the
+    list follows it, instead of everything staying centred."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    qtbot.waitExposed(home)
+    home._all_titles_button.click()
+    QApplication.processEvents()  # the layout runs on the next event-loop pass
+    page = home._stack.widget(1)
+    name = home._disc_name
+    assert home._title_list.isVisible()
+    assert _pos(name, page) <= 2 * theme.SPACING  # at the top, not centred
+    assert _pos(home._title_list, page) >= _pos(name, page, bottom=True)
+
+
+def test_disc_menu_and_all_titles_share_one_row_at_natural_width(qtbot: QtBot) -> None:
+    """E3: "Disc menu" and "All titles" stretched across the window. They
+    get their natural width and sit together in one row, below the main
+    button's row."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    qtbot.waitExposed(home)
+    page = home._stack.widget(1)
+    menu = home._menu_button
+    titles = home._all_titles_button
+    play = home._play_button
+    assert menu.y() == titles.y()  # one row
+    assert menu.height() == titles.height()
+    assert menu.y() > play.y() + play.height()  # below the main button's row
+    assert menu.width() < page.width() // 2  # natural width, not stretched
+    assert titles.width() < page.width() // 2
+
+
+# --- Phase 15, FIXES E4: the title list and its check box ------------------
+
+
+@pytest.fixture
+def themed(qapp: QApplication) -> Iterator[None]:
+    """The real application stylesheet, restored afterwards (as in
+    tests/test_visual.py)."""
+    qapp.setStyleSheet(theme.stylesheet())
+    yield
+    qapp.setStyleSheet("")
+
+
+def _is_bg(rgb: tuple[int, int, int]) -> bool:
+    """True for a pixel of the window background colour."""
+    return all(abs(channel - base) <= 5 for channel, base in zip(rgb, theme.BG_RGB, strict=True))
+
+
+def test_title_rows_are_at_least_36_px_high(qtbot: QtBot, themed: None) -> None:
+    """E4: the title rows were cramped. Each rendered row is at least
+    36 px high."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    home._all_titles_button.click()
+    QApplication.processEvents()
+    item = home._title_list.item(0)
+    rect = home._title_list.visualItemRect(item)
+    assert rect.height() >= theme.CONTROL_MIN_HEIGHT
+
+
+def test_title_text_keeps_12_px_side_padding(qtbot: QtBot, themed: None) -> None:
+    """E4: the row text hugged the list edge. It keeps 12 px of side
+    padding, measured on the rendered row."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    home._all_titles_button.click()
+    QApplication.processEvents()
+    grab = home._title_list.grab().toImage()
+    text_xs = [
+        x
+        for x in range(grab.width())
+        for y in range(grab.height())
+        if not _is_bg(grab.pixelColor(x, y).getRgb()[:3])
+        and all(channel > 180 for channel in grab.pixelColor(x, y).getRgb()[:3])
+    ]
+    assert text_xs  # the row is rendered at all
+    assert min(text_xs) >= 12
+
+
+def test_show_short_is_the_visible_check_box(qtbot: QtBot) -> None:
+    """E4: the "Show short titles" box was almost invisible. The home
+    page uses the check box with the drawn indicator (its pixels are
+    tested in tests/test_check_box.py)."""
+    home = make_home(qtbot)
+    assert isinstance(home._show_short, VisibleCheckBox)
+
+
+def test_settings_button_draws_a_24px_icon(qtbot: QtBot) -> None:
+    """E5: the settings icon drew at about 12 px; the button sets a
+    24 px icon size like the playback controls."""
+    home = make_home(qtbot)
+    assert home._settings_button.iconSize() == QSize(24, 24)
+
+
+# --- Phase 15, FIXES E6: the startup focus ----------------------------------
+
+
+def test_startup_focus_is_on_the_main_button(qtbot: QtBot) -> None:
+    """E6: the settings button held the focus ring at startup because it
+    is the first widget in the tab order. The main button holds it
+    instead: "Open folder" with no disc, "Play movie" with one."""
+    home = make_home(qtbot)
+    home.resize(1100, 700)
+    home.show()
+    QApplication.processEvents()
+    assert home.focusWidget() is home._open_folder_button
+    home.set_disc(make_disc(titles=(make_title(),)))
+    QApplication.processEvents()
+    assert home.focusWidget() is home._play_button

@@ -317,13 +317,20 @@ class _PopupBase(OverlayWindow):
         self._layout.addWidget(label)
 
     def content_height(self) -> int:
-        """The height the popup wants, before any capping."""
+        """The height the popup wants, before any capping.
+
+        FIXES E7: every row counts at the larger of its size hint and its
+        minimum height — a MenuRow is at least 36 px tall while its size
+        hint is smaller, and summing the hints alone made the popup
+        scroll although there was room.
+        """
         height = 2 * theme.SPACING  # the outer margins
         count = self._layout.count()
         for index in range(count):
             item = self._layout.itemAt(index)
             if item is not None and item.widget() is not None:
-                height += item.widget().sizeHint().height()
+                widget = item.widget()
+                height += max(widget.sizeHint().height(), widget.minimumHeight())
         height += max(0, count - 1) * self._layout.spacing()
         return height
 
