@@ -179,6 +179,22 @@ class SeekBar(QWidget):
         painter.end()
 
 
+class TimeLabel(QLabel):
+    """A time that keeps a steady width, but grows when the font needs more."""
+
+    WIDTH = 64
+
+    def __init__(self) -> None:
+        super().__init__("0:00")
+        self.setProperty("role", "secondary")
+        self.setFixedWidth(self.WIDTH)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.ensurePolished()  # the stylesheet decides the font size
+        self.setFixedWidth(max(self.WIDTH, self.fontMetrics().horizontalAdvance(text)))
+
+
 class TopBar(OverlayWindow):
     """Back button and disc name at the top of the video (section 8.5)."""
 
@@ -234,12 +250,8 @@ class BottomBar(OverlayWindow):
         # Row 1: elapsed time, the seek bar, the total time.
         row1 = QHBoxLayout()
         row1.setSpacing(theme.SPACING)
-        self._elapsed = QLabel("0:00")
-        self._elapsed.setProperty("role", "secondary")
-        self._elapsed.setFixedWidth(64)
-        self._total = QLabel("0:00")
-        self._total.setProperty("role", "secondary")
-        self._total.setFixedWidth(64)
+        self._elapsed = TimeLabel()
+        self._total = TimeLabel()
         self._total.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.seek = SeekBar()
         self.seek.seek_requested.connect(self.seek_requested.emit)

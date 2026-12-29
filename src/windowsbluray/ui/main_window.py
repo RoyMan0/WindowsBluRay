@@ -47,6 +47,7 @@ from windowsbluray.settings import save as save_settings
 from windowsbluray.ui import keymap, stats, theme
 from windowsbluray.ui.home_page import HomePage
 from windowsbluray.ui.settings_dialog import SettingsDialog
+from windowsbluray.ui.track_menu import language_name
 from windowsbluray.ui.video_page import VideoPage
 
 log = logging.getLogger(__name__)
@@ -65,18 +66,17 @@ def _same_root(left: str, right: str) -> bool:
 
 
 def _language_matches(preferred: str, lang: object) -> bool:
-    """True when a track language matches the preferred code (FIXES B5).
+    """True when a track language is the preferred one (FIXES B5).
 
-    Both 2-letter and 3-letter codes are accepted, in either direction,
-    so ``en`` matches ``eng`` and ``eng`` matches ``en``.
+    Codes are compared by the language they name, because the two- and
+    three-letter codes often differ (``ja`` and ``jpn``, ``de`` and ``ger``).
+    A region such as ``en-US`` is ignored, and a full name also works.
     """
     if not isinstance(lang, str):
         return False
-    want = preferred.strip().lower()
-    have = lang.strip().lower()
-    if len(want) < 2 or len(have) < 2:
-        return False
-    return want[:2] == have[:2]
+    want = language_name(preferred.strip().split("-")[0])
+    have = language_name(lang.strip().split("-")[0])
+    return bool(want) and want.lower() == have.lower()
 
 
 def _default_subtitle(tracks: list, preferred: str) -> int | None:
@@ -545,6 +545,8 @@ class MainWindow(QMainWindow):
         """Store the playback position so the disc can be resumed (section 7.4)."""
         if not self._settings.resume_enabled or self._disc is None:
             return
+        if self._stack.currentWidget() is not self._video:
+            return  # nothing is playing; the player may hold the last movie's data
         state = self._player.snapshot()
         self._resume.record(
             self._disc.disc_id,

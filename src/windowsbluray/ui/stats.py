@@ -150,7 +150,7 @@ class StatsPanel(OverlayWindow):
     """The playback info overlay, refreshed once per second while visible."""
 
     REFRESH_INTERVAL_MS = 1000
-    WIDTH = 280
+    WIDTH = 280  # the usual width; a wide font may need more
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -188,10 +188,23 @@ class StatsPanel(OverlayWindow):
 
     def refresh(self) -> None:
         if self._player is None or self._settings is None:
-            self._rows.setText("")
+            self.set_text("")
             return
         rows = format_stats(self._player.snapshot(), self._settings)
-        self._rows.setText("\n".join(f"{label}: {value}" for label, value in rows))
+        self.set_text("\n".join(f"{label}: {value}" for label, value in rows))
+
+    def set_text(self, text: str) -> None:
+        """Show ``text``, widening the panel when a line needs more room."""
+        self._rows.setText(text)
+        self._rows.ensurePolished()  # the stylesheet decides the font size
+        metrics = self._rows.fontMetrics()
+        widest = max(metrics.horizontalAdvance(line) for line in text.split("\n"))
+        margins = self.layout().contentsMargins()
+        width = max(self.WIDTH, widest + margins.left() + margins.right())
+        if width != self.width():
+            right = self.x() + self.width()
+            self.setFixedWidth(width)
+            self.move(right - width, self.y())  # stay against the right edge
 
     @property
     def text(self) -> str:

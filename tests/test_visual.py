@@ -231,3 +231,27 @@ def test_the_capture_composites_overlays(qtbot: QtBot, themed: None) -> None:
     # overlay's surface colour. Both come from different windows.
     assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#000000"
     assert image.pixelColor(image.width() // 2, 28).name().lower() == theme.SURFACE.lower()
+
+
+@pytest.mark.parametrize("size", [13, 26])
+def test_time_labels_and_stats_grow_with_a_wide_font(qtbot: QtBot, themed: None, size: int) -> None:
+    """A wider font than Segoe UI must not clip the times or the info panel."""
+    from windowsbluray.ui.controls import BottomBar
+    from windowsbluray.ui.stats import StatsPanel
+
+    style = f"QLabel {{ font-size: {size}px; }}"
+    bar = BottomBar()
+    panel = StatsPanel()
+    for widget in (bar, panel):
+        qtbot.addWidget(widget)
+        widget.setStyleSheet(style)
+    bar.resize(800, bar.height())
+    bar.show()
+    bar.set_position(3725.0)
+    bar.set_duration(8040.0)
+    panel.show()
+    panel.set_text("Audio: Dolby TrueHD 7.1 with a long description\nPlaylist: 00800")
+    QApplication.processEvents()
+    for widget in (bar, panel):
+        for label in widget.findChildren(QLabel):
+            assert not _too_wide(label), label.text()

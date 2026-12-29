@@ -809,10 +809,10 @@ changes and nothing has been pushed.
   deliver `FILE_LOADED` on Windows (see "Needs Windows check"), resume
   saving would silently stop working; confirm the event arrives before
   shipping.
-- Phase 11 B5: the subtitle language match compares the first two letters
-  of the codes, so `en`/`eng` match but rare forms like `de` versus `ger`
-  do not; a disc whose German track is labelled `ger` while the setting is
-  `de` falls back to the first subtitle track.
+- After Phase 16: subtitle languages are now compared by the language they
+  name, so `ja`/`jpn` and `de`/`ger` match. Progress is saved only while the
+  playback screen is open. Time labels and the info panel widen for wide
+  fonts, which fixed the first Windows CI failure.
 
 ## Needs Windows check
 

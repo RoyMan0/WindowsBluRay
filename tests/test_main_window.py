@@ -1212,3 +1212,46 @@ def test_resume_saves_the_current_playlist(
     entry = win._resume.get("abc123")
     assert entry is not None
     assert entry.playlist == 42
+
+
+@pytest.mark.parametrize(
+    ("preferred", "lang", "expected"),
+    [
+        ("ja", "jpn", True),
+        ("es", "spa", True),
+        ("de", "ger", True),
+        ("de", "deu", True),
+        ("ger", "deu", True),
+        ("zh", "chi", True),
+        ("SV", "swe", True),
+        ("Japanese", "jpn", True),
+        ("en-US", "eng", True),
+        ("xx", "xx", True),
+        ("es", "est", False),
+        ("en", "jpn", False),
+        ("", "eng", False),
+        ("en", None, False),
+    ],
+)
+def test_language_codes_match_by_language(preferred: str, lang: object, expected: bool) -> None:
+    """The two- and three-letter codes of a language often share no prefix."""
+    assert main_window._language_matches(preferred, lang) is expected
+
+
+def test_closing_after_loading_another_disc_keeps_its_resume_empty(
+    qtbot: QtBot, tmp_path: Path
+) -> None:
+    """The player may still hold the last movie's position once it stopped."""
+    player = FakePlayer()
+    store = ResumeStore(tmp_path / "resume.json")
+    win = MainWindow(player, Settings(), resume_store=store, monitor=StubMonitor())
+    qtbot.addWidget(win)
+    win.show_disc(make_disc(disc_id="first"))
+    win._on_play()
+    win._go_home()
+    stale = {"position": 3000.0, "duration": 7200.0, "menu_active": False}
+    player.snapshot = lambda: dict(stale)  # type: ignore[method-assign]
+    player.current_playlist = lambda: 800  # type: ignore[method-assign]
+    win.show_disc(make_disc(disc_id="second"))
+    win.close()
+    assert store.get("second") is None
