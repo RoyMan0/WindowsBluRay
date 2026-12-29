@@ -193,7 +193,8 @@ class VideoPage(QWidget):
         self._position = 0.0
         self._duration = 0.0
         self._paused = False
-        self._muted = False
+        # FIXES B4: the mute icon is deliberately not reset. mpv stays
+        # muted between titles, and the icon must keep showing that.
         self._tracks = []
         self._chapter_times = []
         self._chapter_titles = []
@@ -208,7 +209,6 @@ class VideoPage(QWidget):
         self.bottom_bar.set_position(0.0)
         self.bottom_bar.set_duration(0.0)
         self.bottom_bar.set_paused(False)
-        self.bottom_bar.set_muted(False)
         self.bottom_bar.set_chapters([])
         self._menu_active = False
         self.surface.set_menu_mode(False)

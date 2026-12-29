@@ -635,6 +635,53 @@ def test_subtitles_off_by_default_does_nothing(qtbot: QtBot, tmp_path: Path) -> 
     assert not any(call[0] == "set_subtitle" for call in player.calls)
 
 
+def test_subtitles_prefer_the_preferred_language(qtbot: QtBot, tmp_path: Path) -> None:
+    """B5: the configured language beats the first subtitle track."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.subtitles_on = True
+    win._settings.subtitle_language = "en"
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    tracks = [
+        {"id": 2, "type": "sub", "lang": "fr"},
+        {"id": 4, "type": "sub", "lang": "eng"},
+    ]
+    player.tracks_changed.emit(tracks)
+    assert player.calls[-1] == ("set_subtitle", (4,))
+
+
+@pytest.mark.parametrize(("preferred", "lang"), [("en", "eng"), ("eng", "en")])
+def test_two_and_three_letter_language_codes_match(
+    qtbot: QtBot, tmp_path: Path, preferred: str, lang: str
+) -> None:
+    """B5: 2- and 3-letter codes match in either direction."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.subtitles_on = True
+    win._settings.subtitle_language = preferred
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    tracks = [{"id": 2, "type": "sub", "lang": "fr"}, {"id": 5, "type": "sub", "lang": lang}]
+    player.tracks_changed.emit(tracks)
+    assert player.calls[-1] == ("set_subtitle", (5,))
+
+
+def test_subtitles_wait_for_a_track_list(qtbot: QtBot, tmp_path: Path) -> None:
+    """B5: a track list without subtitles must not mark the job done,
+    so the choice is made once subtitle tracks arrive."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.subtitles_on = True
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.tracks_changed.emit([{"id": 1, "type": "audio", "selected": True}])
+    assert not any(call[0] == "set_subtitle" for call in player.calls)
+    assert win._subs_applied is False
+    player.tracks_changed.emit(
+        [{"id": 1, "type": "audio", "selected": True}, {"id": 4, "type": "sub", "lang": "en"}]
+    )
+    assert player.calls[-1] == ("set_subtitle", (4,))
+    assert win._subs_applied is True
+
+
 def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win._settings.start_with_menu = True

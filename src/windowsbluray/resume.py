@@ -52,7 +52,7 @@ def _entry_from_dict(value: object) -> ResumeEntry | None:
     duration = value.get("duration")
     name = value.get("name")
     updated = value.get("updated")
-    if not isinstance(playlist, int) or isinstance(playlist, bool) or playlist <= 0:
+    if not isinstance(playlist, int) or isinstance(playlist, bool) or playlist < 0:
         return None
     for number in (position, duration, updated):
         if not isinstance(number, (int, float)) or isinstance(number, bool):
@@ -99,7 +99,9 @@ class ResumeStore:
     ) -> bool:
         if menu_active:
             return False
-        if not playlist or playlist <= 0:
+        # FIXES B3: playlist 0 (00000.mpls) is valid and common; only None
+        # or a negative number means unknown.
+        if playlist is None or playlist < 0:
             return False
         if duration < MIN_DURATION:
             return False
@@ -123,7 +125,7 @@ class ResumeStore:
         if duration > 0 and position / duration > NEAR_END:
             return self.delete(disc_id)
         entries[disc_id] = ResumeEntry(
-            playlist=playlist or 0,
+            playlist=playlist if playlist is not None else 0,
             position=position,
             duration=duration,
             name=name,

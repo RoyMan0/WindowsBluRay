@@ -65,6 +65,9 @@ class StubMpv:
         self.properties: dict[str, Any] = {"mpv-version": "0.42.0"}
         self.commands: list[tuple[Any, ...]] = []
         self.loaded: list[tuple[Any, ...]] = []
+        # One entry per property set, command and loadfile call, in order, so
+        # a test can check that something happened *before* a loadfile (B4).
+        self.operations: list[str] = []
         self.observers: dict[str, list[Any]] = {}
         self.event_callbacks: list[Any] = []
         self.terminate_calls = 0
@@ -75,6 +78,7 @@ class StubMpv:
     # -- property access, like mpv.MPV ----------------------------------
 
     def __setitem__(self, name: str, value: Any) -> None:
+        self.operations.append(f"set:{name}")
         if name in self.set_errors:
             raise OSError(f"stub refuses to set {name}")
         self.properties[name] = value
@@ -87,11 +91,13 @@ class StubMpv:
     # -- commands and files ---------------------------------------------
 
     def command(self, name: str, *args: Any) -> None:
+        self.operations.append(f"command:{name}")
         self.commands.append((name, *args))
 
     def loadfile(
         self, filename: str, mode: str = "replace", index: Any = None, **options: Any
     ) -> None:
+        self.operations.append(f"loadfile:{filename}")
         self.loaded.append((filename, mode, index, options))
 
     # -- observers and events ------------------------------------------

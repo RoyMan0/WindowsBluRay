@@ -16,7 +16,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 8, packaging
 - [x] Phase 9, final review
 - [x] Phase 10, fixes A
-- [ ] Phase 11, fixes B1 to B6
+- [x] Phase 11, fixes B1 to B6
 - [ ] Phase 12, fixes B7 to B11
 - [ ] Phase 13, fixes C
 - [ ] Phase 14, fixes D
@@ -345,6 +345,52 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   platform a cursor move also delivers enter events to the *hidden* overlay
   windows, so bar visibility alone cannot prove the fix; the test asserts
   the move reaches the surface (`pointer_moved` fires) instead.
+  `subtitle_language` (2- and 3-letter codes, either direction) over the
+  first track and to mark the job done only after choosing one. B6 guards
+  `MpvPlayer.chapter_step`: no command at all when `chapter_count` is 0,
+  and no forward command when already on the last chapter.
+- Phase 11 plan, decided up front: `FIXES.md` Part B items B1 to B6 only.
+  Same workflow as Phase 10: a failing test first, then the fix, then the
+  box in `FIXES.md` is ticked. B1 and B2 change `MpvPlayer`'s playlist
+  handling together: `load_disc` resets the playback state and clears a
+  `loaded` flag, `FILE_LOADED` sets it again, and the playlist is computed
+  from the current edition and the edition list whenever it is read
+  (`snapshot()` and `current_playlist()`), never cached from an event.
+  B3 makes `ResumeStore` accept playlist 0 and only reject `None` or a
+  negative number; the existing test that encodes the old rule is one of
+  the wrong tests `FIXES.md`'s introduction describes, and is corrected,
+  not weakened. B4 adds
+  the pre-`loadfile` resets (`pause=no`, `aid=auto`, `sid=auto`/`no`) in
+  `MpvPlayer.load_disc` and drops the mute-icon reset in
+  `VideoPage.start_playback`, because mpv stays muted between titles. B5
+  rewrites `MainWindow._on_tracks_changed` to prefer the configured
+  `subtitle_language` (2- and 3-letter codes, either direction) over the
+  first track and to mark the job done only after choosing one. B6 guards
+  `MpvPlayer.chapter_step`: no command at all when `chapter_count` is 0,
+  and no forward command when already on the last chapter.
+- Phase 11 decisions: B1's `load_disc` reset also clears `edition` and the
+  parsed edition list, because under B2's read-time lookup a stale edition
+  would hand the new disc the old disc's playlist right after
+  `FILE_LOADED`; volume and mute are deliberately kept (B4). B2 removes the
+  cached `playlist` write from the `current-edition` handler; the stored
+  key stays only so the state dict keeps the shape of `initial_state()`,
+  and both `current_playlist()` and `snapshot()` compute it. `FILE_LOADED`
+  sets the position without emitting `position_changed`: the first real
+  `time-pos` follows immediately and the fix text asks for the state only.
+  Two existing tests encoded the pre-fix contract and were corrected, not
+  weakened: `test_editions_and_current_playlist` now loads and fires
+  `FILE_LOADED` before expecting a playlist (B1), and
+  `test_unknown_playlist_is_not_saved` now rejects `-1` instead of `0`
+  (B3). B4's ordering test needed the stub to record an operation log, so
+  `tests/mpv_stub.py` gained an `operations` list; nothing it recorded
+  before changed. B5's language match compares the first two letters of
+  the trimmed, lower-cased codes, which covers `en`/`eng` in both
+  directions and ignores an empty or one-letter setting; the helpers live
+  in `main_window.py` because the rule is the window's session policy, not
+  a popup label. B6 guards `MpvPlayer` only — `FakePlayer` stays a pure
+  recording double. `mpv_player.py` is now about 556 lines and
+  `main_window.py` about 533, past the 350 guideline for the reasons
+  already recorded in Phases 3 and 6.
 
 ## Done
 
@@ -392,6 +438,26 @@ tracks the mouse so the hidden controls come back, A5 the disc-menu action
 is `prev`. Real-disc playback still needs a Windows check — this machine
 has no disc, drive or libmpv.
 
+Phase 11, fixes B1 to B6, is complete: `.venv/bin/python tools/check.py`
+passes with 663 tests. Every item got a failing test first (each was also
+verified to fail against the pre-fix code): B1 `MpvPlayer.load_disc` now
+resets the playback state and clears a `loaded` flag, `FILE_LOADED` sets it
+again and moves the position to the requested start, and `snapshot()`
+reports no playlist while a disc is loading, so the 5-second resume save
+cannot write the old disc's values under the new one; B2 the playlist is
+computed from the current edition and the edition list whenever it is read,
+so the event order no longer matters; B3 `ResumeStore` accepts playlist 0
+(`00000.mpls`) and only rejects `None` or a negative number; B4 every
+`loadfile` is preceded by `pause=no`, `aid=auto` and `sid=auto`/`no`, and
+the mute icon is no longer reset by `start_playback`, because mpv stays
+muted; B5 the default subtitle prefers the configured language (2- and
+3-letter codes match in either direction) and the job is only marked done
+once a track is chosen; B6 `chapter_step` sends nothing when there are no
+chapters and no forward step from the last chapter, which used to end the
+movie. The real libmpv behaviour behind B1, B2 and B4 (event order,
+`FILE_LOADED` delivery, track and pause persistence) still needs a Windows
+check; everything here runs against a stub.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is unconfirmed: whether they
@@ -419,6 +485,15 @@ has no disc, drive or libmpv.
   reaches the surface (`pointer_moved` fires), not only that the bars become
   visible; on real Windows a hidden window receives no enter events. The
   auto-hide behaviour itself still needs the Windows check below.
+- Phase 11 interaction: with B1 the playlist is `None` until `FILE_LOADED`
+  arrives, and a `None` playlist is never saved. If python-mpv really cannot
+  deliver `FILE_LOADED` on Windows (see "Needs Windows check"), resume
+  saving would silently stop working; confirm the event arrives before
+  shipping.
+- Phase 11 B5: the subtitle language match compares the first two letters
+  of the codes, so `en`/`eng` match but rare forms like `de` versus `ger`
+  do not; a disc whose German track is labelled `ger` while the setting is
+  `de` falls back to the first subtitle track.
 
 ## Needs Windows check
 
@@ -435,6 +510,12 @@ has no disc, drive or libmpv.
 - Real `END_FILE`/`FILE_LOADED` delivery: `_enable_file_events` calls
   python-mpv's private `_mpv_request_event`; confirm libmpv sends the events,
   that EOF raises `ended` and ERROR raises `failed`.
+- The Phase 11 assumptions behind real libmpv: that `FILE_LOADED` really
+  arrives (B1 resets the state until it does, and sets the position to the
+  requested start), that `edition-list` and `current-edition` both arrive
+  for a `bd://` title (B2's read-time lookup), and that mpv carries mute,
+  volume, pause and the track choice across `loadfile` calls (B4 resets
+  pause and the tracks before every load and leaves the mute icon alone).
 - The section 6.2/6.3 video options on real hardware: `gpu-next`/`d3d11`/
   `d3d11va`, the `gpu`/`no` `safe_video` fallback, `ewa_lanczossharp` versus
   `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).

@@ -150,6 +150,21 @@ def test_start_playback_resets_and_shows(qtbot: QtBot) -> None:
     assert page._hide_timer.isActive()
 
 
+def test_start_playback_does_not_reset_the_mute_icon(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B4: mpv stays muted between titles, so a new playback must not
+    reset the mute icon back to unmuted."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.set_muted(True)
+    calls: list[bool] = []
+    monkeypatch.setattr(page.bottom_bar, "set_muted", lambda muted: calls.append(muted))
+    page.start_playback("E")
+    assert calls == []  # the icon was never touched
+    assert page._muted is True
+
+
 def test_position_and_duration_render(qtbot: QtBot) -> None:
     page = make_page(qtbot)
     page.set_position(3725.0)

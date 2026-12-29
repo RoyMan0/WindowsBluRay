@@ -69,8 +69,46 @@ def test_menu_active_is_not_saved(tmp_path: Path) -> None:
 def test_unknown_playlist_is_not_saved(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     assert record(store, playlist=None) is False
-    assert record(store, playlist=0) is False
+    assert record(store, playlist=-1) is False
     assert store.get(DISC) is None
+
+
+def test_playlist_zero_is_saved_and_resumed(tmp_path: Path) -> None:
+    """B3: 00000.mpls is a valid, common playlist; only None is unknown."""
+    store = make_store(tmp_path)
+    assert record(store, playlist=0, position=3600.0) is True
+    entry = store.get(DISC)
+    assert entry is not None
+    assert entry.playlist == 0
+    assert store.resume(DISC) == ("mpls/00000", 3595.0)
+
+
+def test_saved_entries_keep_playlist_zero_and_drop_negative(tmp_path: Path) -> None:
+    """B3: a stored entry with playlist 0 loads; a negative one does not."""
+    path = tmp_path / "resume.json"
+    path.write_text(
+        json.dumps(
+            {
+                "zero": {
+                    "playlist": 0,
+                    "position": 100.0,
+                    "duration": 7200.0,
+                    "name": "x",
+                    "updated": 1.0,
+                },
+                "negative": {
+                    "playlist": -1,
+                    "position": 100.0,
+                    "duration": 7200.0,
+                    "name": "x",
+                    "updated": 1.0,
+                },
+            }
+        )
+    )
+    store = ResumeStore(path)
+    assert list(store.entries()) == ["zero"]
+    assert store.get("zero").playlist == 0
 
 
 def test_short_title_is_not_saved(tmp_path: Path) -> None:

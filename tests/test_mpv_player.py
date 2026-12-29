@@ -183,6 +183,110 @@ def test_load_disc_before_attach_is_safe(monkeypatch: pytest.MonkeyPatch) -> Non
     MpvPlayer(Settings()).load_disc("E:", "longest")  # not attached; must not raise
 
 
+# --- FIXES B1: the loaded flag and the state reset -------------------------
+
+
+def test_load_disc_resets_the_previous_title(player: MpvPlayer) -> None:
+    """B1: the old position, duration and playlist must not survive into the
+    next disc, or the 5-second save writes them under the new disc's id."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("time-pos", 3735.0)
+    player._m.change("duration", 8040.0)
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)"])
+    player._m.change("current-edition", 0)
+    player._m.change("chapter-list", [{"time": 0.0}, {"time": 60.0}])
+    player._m.change("chapter", 1)
+    player._m.change("disc-menu-active", True)
+    player._m.change("track-list", [{"id": 1, "type": "audio"}])
+    player._m.change("video-params", {"dw": 1920, "dh": 1080})
+    assert player.current_playlist() == 800
+    player.load_disc("F:", "longest", 12.5)
+    state = player.snapshot()
+    assert state["position"] == 0.0
+    assert state["duration"] == 0.0
+    assert state["playlist"] is None
+    assert state["edition"] is None
+    assert state["chapter"] is None
+    assert state["chapter_count"] == 0
+    assert state["menu_active"] is False
+    assert state["tracks"] == []
+    assert state["video"] == {}
+
+
+def test_playlist_is_none_until_the_file_is_loaded(player: MpvPlayer) -> None:
+    """B1: while the next disc is loading, the snapshot reports no playlist,
+    so the resume save cannot write the old disc's values under it."""
+    player.load_disc("E:", "longest")
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)"])
+    player._m.change("current-edition", 0)
+    assert player.current_playlist() is None
+    assert player.snapshot()["playlist"] is None
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert player.current_playlist() == 800
+
+
+def test_file_loaded_sets_the_position_to_the_requested_start(player: MpvPlayer) -> None:
+    """B1: FILE_LOADED reports the file opened at the requested start."""
+    player.load_disc("E:", "mpls/00800", 3730.0)
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert player.snapshot()["position"] == 3730.0
+
+
+def test_playlist_is_computed_when_read_not_only_on_edition_change(
+    player: MpvPlayer,
+) -> None:
+    """B2: the edition list can arrive after the current edition, so the
+    playlist must be computed from the edition list whenever it is read."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("current-edition", 0)
+    assert player.current_playlist() is None  # the edition list is not there yet
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)"])
+    assert player.current_playlist() == 800
+    assert player.snapshot()["playlist"] == 800
+    # A later edition with no playlist of its own reports no playlist.
+    player._m.change("edition-list", ["Disc Menu"])
+    player._m.change("current-edition", 0)
+    assert player.current_playlist() is None
+
+
+# --- FIXES B4: no state leaks into the next title ---------------------------
+
+
+def test_load_disc_resets_mpv_state_before_the_loadfile(player: MpvPlayer) -> None:
+    """B4: mpv keeps pause and the track choice between files, so each
+    loadfile must be preceded by reset properties."""
+    stub = player._m
+    stub.properties["pause"] = True  # pretend the last file was paused
+    stub.properties["aid"] = 3
+    stub.properties["sid"] = 5
+    player.load_disc("E:", "longest")
+    assert stub.properties["pause"] == "no"
+    assert stub.properties["aid"] == "auto"
+    assert stub.properties["sid"] == "no"  # subtitles are off by default
+    load_at = stub.operations.index("loadfile:bd://longest")
+    before = stub.operations[:load_at]
+    for name in ("pause", "aid", "sid"):
+        assert f"set:{name}" in before
+
+
+def test_load_disc_uses_auto_subtitles_when_they_are_on_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B4: with "subtitles on by default", sid becomes auto, not no."""
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    mpv_stub.install(monkeypatch)
+    settings = Settings()
+    settings.subtitles_on = True
+    p = MpvPlayer(settings)
+    p.attach(1)
+    p.load_disc("E:", "longest")
+    assert p._m.properties["pause"] == "no"
+    assert p._m.properties["aid"] == "auto"
+    assert p._m.properties["sid"] == "auto"
+
+
 # --- end-file and file-loaded events ---------------------------------------
 
 
@@ -272,6 +376,9 @@ def test_position_is_tracked_but_emits_are_throttled(player: MpvPlayer) -> None:
 def test_editions_and_current_playlist(player: MpvPlayer) -> None:
     changed: list[list[Edition]] = []
     player.editions_changed.connect(changed.append)
+    # The playlist only exists once a file has loaded (FIXES B1).
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
     player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
     assert len(changed) == 1
     assert changed[0][0].playlist == 800
@@ -337,6 +444,31 @@ def test_load_disc_clears_the_log_lines(player: MpvPlayer) -> None:
     assert len(player._log_lines) == 1
     player.load_disc("E:", "longest")
     assert len(player._log_lines) == 0
+
+
+# --- FIXES B6: chapter stepping stays inside the playlist -------------------
+
+
+def test_chapter_step_without_chapters_does_nothing(player: MpvPlayer) -> None:
+    """B6: with no chapters at all, neither direction sends a command."""
+    assert player._state["chapter_count"] == 0
+    player.chapter_step(1)
+    player.chapter_step(-1)
+    assert player._m.commands == []
+
+
+def test_next_chapter_on_the_last_chapter_does_nothing(player: MpvPlayer) -> None:
+    """B6: stepping past the last chapter would end the movie, so the
+    command is not sent; going back is always allowed."""
+    player._m.change("chapter-list", [{"time": 0.0}, {"time": 60.0}, {"time": 120.0}])
+    player._m.change("chapter", 2)  # 0-based: the last of three chapters
+    player.chapter_step(1)
+    assert player._m.commands == []
+    player.chapter_step(-1)
+    assert player._m.commands == [("add", "chapter", -1)]
+    player._m.change("chapter", 1)  # not the last any more
+    player.chapter_step(1)
+    assert player._m.commands[-1] == ("add", "chapter", 1)
 
 
 # --- shutdown and never-crash guarantees -----------------------------------

@@ -145,6 +145,9 @@ class MpvPlayer(PlayerBase):
         self._state = initial_state()
         self._last_position = 0.0
         self._shut_down = False
+        # FIXES B1: no playlist or position exists until a file has loaded.
+        self._loaded = False
+        self._start = 0.0
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -249,7 +252,7 @@ class MpvPlayer(PlayerBase):
             edition = _as_int(value)
             if edition is not None:
                 self._state["edition"] = edition
-                self._state["playlist"] = self._playlist_for(edition)
+                # FIXES B2: no cached playlist here; it is computed when read.
                 self.edition_changed.emit(edition)
         elif name == "disc-menu-active":
             if value is not None:
@@ -338,12 +341,42 @@ class MpvPlayer(PlayerBase):
             log.warning("load_disc called before attach; ignoring")
             return
         self._log_lines.clear()
+        # FIXES B1: drop the previous title's state before the new disc
+        # loads, so the 5-second resume save cannot write the old position,
+        # duration and playlist under the new disc's id.
+        self._loaded = False
+        self._start = start
+        self._reset_playback_state()
         self._set_property("bluray-device", device)
+        # FIXES B4: mpv keeps pause and the track choice between files, so
+        # reset them before every loadfile. Mute is deliberately not reset:
+        # mpv stays muted, and the icon must keep showing that.
+        self._set_property("pause", "no")
+        self._set_property("aid", "auto")
+        self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
         options = {"start": f"{start:.3f}"} if start > 0 else {}
         try:
             self._m.loadfile(f"bd://{target}", "replace", **options)
         except Exception:
             log.warning("could not load bd://%s", target, exc_info=True)
+
+    def _reset_playback_state(self) -> None:
+        """Clear everything that belongs to the title being replaced (B1).
+
+        Volume and mute are deliberately kept: mpv carries them across
+        titles (FIXES B4).
+        """
+        state = self._state
+        state["position"] = 0.0
+        state["duration"] = 0.0
+        state["playlist"] = None
+        state["edition"] = None
+        state["chapter"] = None
+        state["chapter_count"] = 0
+        state["menu_active"] = False
+        state["tracks"] = []
+        state["video"] = {}
+        self._editions = []
 
     def stop(self) -> None:
         self._command("stop")
@@ -361,6 +394,19 @@ class MpvPlayer(PlayerBase):
         self._command("seek", seconds, "relative")
 
     def chapter_step(self, count: int) -> None:
+        """Step chapters, but never past the last one (FIXES B6).
+
+        With no chapters at all nothing happens in either direction, and a
+        forward step from the last chapter would end the movie, so it does
+        nothing either. Going back is always allowed.
+        """
+        chapter_count = self._state["chapter_count"]
+        if chapter_count <= 0:
+            return
+        if count > 0:
+            chapter = self._state["chapter"]
+            if chapter is not None and chapter >= chapter_count - 1:
+                return
         self._command("add", "chapter", count)
 
     def set_audio(self, track_id: int) -> None:
@@ -403,10 +449,26 @@ class MpvPlayer(PlayerBase):
             self._command("discnav", action)
 
     def current_playlist(self) -> int | None:
-        return self._state["playlist"]
+        return self._playlist_now()
+
+    def _playlist_now(self) -> int | None:
+        """The playlist of the current edition, computed when read (FIXES B2).
+
+        The edition list and the current edition can arrive in any order, so
+        the playlist must not be cached from an event. While no file has
+        loaded yet, there is no playlist at all (FIXES B1).
+        """
+        if not self._loaded:
+            return None
+        edition = self._state["edition"]
+        if edition is None:
+            return None
+        return self._playlist_for(edition)
 
     def snapshot(self) -> dict:
-        return dict(self._state)
+        state = dict(self._state)
+        state["playlist"] = self._playlist_now()
+        return state
 
     def video_rect(self) -> tuple[int, int, int, int]:
         """The video rectangle in physical pixels (PLAN.md section 6.5)."""
@@ -443,6 +505,10 @@ class MpvPlayer(PlayerBase):
         value = getattr(event_id, "value", event_id)
         event_ids = self._mpv_module.MpvEventID
         if value == event_ids.FILE_LOADED:
+            # FIXES B1: the new title is open; its position starts where
+            # load_disc asked for it.
+            self._loaded = True
+            self._state["position"] = self._start
             self.file_loaded.emit()
             return
         if value != event_ids.END_FILE:

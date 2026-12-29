@@ -58,6 +58,41 @@ def _same_root(left: str, right: str) -> bool:
     return left.rstrip("\\/").upper() == right.rstrip("\\/").upper()
 
 
+def _language_matches(preferred: str, lang: object) -> bool:
+    """True when a track language matches the preferred code (FIXES B5).
+
+    Both 2-letter and 3-letter codes are accepted, in either direction,
+    so ``en`` matches ``eng`` and ``eng`` matches ``en``.
+    """
+    if not isinstance(lang, str):
+        return False
+    want = preferred.strip().lower()
+    have = lang.strip().lower()
+    if len(want) < 2 or len(have) < 2:
+        return False
+    return want[:2] == have[:2]
+
+
+def _default_subtitle(tracks: list, preferred: str) -> int | None:
+    """The subtitle track id to turn on, or None when there is none (B5).
+
+    A track matching ``preferred`` wins; otherwise the first subtitle
+    track. ``None`` means the list holds no usable subtitle track yet.
+    """
+    fallback: int | None = None
+    for entry in tracks:
+        if not isinstance(entry, dict) or entry.get("type") != "sub":
+            continue
+        track_id = entry.get("id")
+        if not isinstance(track_id, int) or isinstance(track_id, bool):
+            continue
+        if fallback is None:
+            fallback = track_id
+        if _language_matches(preferred, entry.get("lang")):
+            return track_id
+    return fallback
+
+
 class MainWindow(QMainWindow):
     """The application window: the home page and the playback screen."""
 
@@ -399,14 +434,13 @@ class MainWindow(QMainWindow):
         self._video.set_tracks(tracks)
         if self._subs_applied or not self._settings.subtitles_on:
             return
+        # FIXES B5: prefer the configured language, but only mark the job
+        # done after choosing one; a list without subtitles yet tries again.
+        track_id = _default_subtitle(tracks, self._settings.subtitle_language)
+        if track_id is None:
+            return
         self._subs_applied = True  # a later user choice is never overridden
-        for entry in tracks:
-            if not isinstance(entry, dict) or entry.get("type") != "sub":
-                continue
-            track_id = entry.get("id")
-            if isinstance(track_id, int) and not isinstance(track_id, bool):
-                self._player.set_subtitle(track_id)
-                return
+        self._player.set_subtitle(track_id)
 
     def _maybe_hdr_hint(self, _info: dict) -> None:
         """Show the one-time HDR hint when HDR is tone-mapped to SDR (8.7)."""
