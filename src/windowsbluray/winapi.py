@@ -8,8 +8,11 @@ machine. See PLAN.md section 7.3.
 from __future__ import annotations
 
 import ctypes
+import logging
 import sys
 from ctypes import wintypes
+
+log = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
 
@@ -156,14 +159,25 @@ def colorref(rgb: tuple[int, int, int]) -> int:
 
 
 def style_title_bar(hwnd: int, rgb: tuple[int, int, int]) -> None:
-    """Dark title bar with the given caption color. Nothing elsewhere."""
+    """Dark title bar with the given caption color. Nothing elsewhere.
+
+    FIXES D2: each call is wrapped, because ``DwmSetWindowAttribute``
+    raises ``OSError`` on Windows versions without caption colors; a
+    failure is logged and never crashes the startup.
+    """
     if not _IS_WINDOWS or _dwmapi is None or not hwnd:
         return
     use_dark = ctypes.c_int(1)
-    _dwmapi.DwmSetWindowAttribute(
-        hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(use_dark), ctypes.sizeof(use_dark)
-    )
+    try:
+        _dwmapi.DwmSetWindowAttribute(
+            hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(use_dark), ctypes.sizeof(use_dark)
+        )
+    except OSError:
+        log.warning("the dark title bar mode was not accepted", exc_info=True)
     caption = ctypes.c_uint(colorref(rgb))
-    _dwmapi.DwmSetWindowAttribute(
-        hwnd, _DWMWA_CAPTION_COLOR, ctypes.byref(caption), ctypes.sizeof(caption)
-    )
+    try:
+        _dwmapi.DwmSetWindowAttribute(
+            hwnd, _DWMWA_CAPTION_COLOR, ctypes.byref(caption), ctypes.sizeof(caption)
+        )
+    except OSError:
+        log.warning("the caption color was not accepted", exc_info=True)

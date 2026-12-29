@@ -34,6 +34,26 @@ def test_colorref_is_little_endian_rgb() -> None:
     assert winapi.colorref((256, 1, 2)) == 0x020100
 
 
+def test_style_title_bar_survives_a_dwm_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D2: a DwmSetWindowAttribute failure is logged, never raised.
+
+    Windows versions without caption colors make the HRESULT call raise
+    OSError; one failure must not stop the other attribute, and startup
+    must not crash because of it.
+    """
+    calls: list[tuple] = []
+
+    class FailingDwm:
+        def DwmSetWindowAttribute(self, *args: object) -> None:
+            calls.append(args)
+            raise OSError("caption colors are not supported on this version")
+
+    monkeypatch.setattr(winapi, "_IS_WINDOWS", True)
+    monkeypatch.setattr(winapi, "_dwmapi", FailingDwm())
+    winapi.style_title_bar(12345, (1, 2, 3))  # must not raise
+    assert len(calls) == 2  # both attributes were attempted
+
+
 def test_module_imports_everywhere() -> None:
     # The point of the fallbacks: importing winapi never fails.
     assert winapi._IS_WINDOWS is (sys.platform == "win32")

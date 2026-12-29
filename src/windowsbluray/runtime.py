@@ -113,11 +113,10 @@ def _preload_user_libraries() -> None:
         if found is None:
             continue
         try:
-            try:
-                _loaded_dlls.append(ctypes.WinDLL(str(found), winmode=_WINMODE))
-            except TypeError:
-                # The winmode keyword needs Python 3.13 or newer.
-                _loaded_dlls.append(ctypes.WinDLL(str(found)))
+            # FIXES D5: ``winmode`` has existed since Python 3.8 and the
+            # app needs ``>=3.12``, so there is no fallback: loading
+            # without the flag would hide missing dependencies.
+            _loaded_dlls.append(ctypes.WinDLL(str(found), winmode=_WINMODE))
         except OSError as exc:
             _load_errors[name] = str(exc)
 

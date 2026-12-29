@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from pytestqt.qtbot import QtBot
 
@@ -162,16 +162,50 @@ def test_default_geometry_and_minimum(qtbot: QtBot, tmp_path: Path) -> None:
     assert win.minimumHeight() == 500
 
 
-def test_restores_saved_geometry(qtbot: QtBot, tmp_path: Path) -> None:
-    win, _, _ = make_window(qtbot, tmp_path, geometry="100,50,900,600")
-    assert win.width() == 900
-    assert win.height() == 600
+def test_saved_geometry_round_trips(qtbot: QtBot, tmp_path: Path) -> None:
+    """D1: the saved geometry restores position and size exactly.
+
+    The window is at least 800 px wide and the offscreen screen is 800 x
+    800, so Qt clamps any other position on restore; the geometry here is
+    the one that fits. On Windows the frame offset is what saveGeometry
+    handles (see the fix in ``_restore_geometry``); needs a Windows check.
+    """
+    first, _, _ = make_window(qtbot, tmp_path)
+    first.setGeometry(0, 40, 800, 600)
+    first._save_geometry()
+    blob = first._settings.window_geometry
+    assert blob, "closeEvent-style saving must store something"
+    win, _, _ = make_window(qtbot, tmp_path, geometry=blob)
+    assert (win.x(), win.y(), win.width(), win.height()) == (0, 40, 800, 600)
 
 
 def test_bad_geometry_falls_back_to_default(qtbot: QtBot, tmp_path: Path) -> None:
-    win, _, _ = make_window(qtbot, tmp_path, geometry="a,b,c,d")
+    win, _, _ = make_window(qtbot, tmp_path, geometry="!!!not a geometry!!!")
     assert win.width() == 1180
     assert win.height() == 720
+
+
+def test_leaving_fullscreen_returns_to_maximized(qtbot: QtBot, tmp_path: Path) -> None:
+    """D1: a window maximized before fullscreen is maximized again after."""
+    win, _, _ = make_window(qtbot, tmp_path)
+    win.show()
+    win.showMaximized()
+    assert win.windowState() & Qt.WindowState.WindowMaximized
+    win._toggle_fullscreen()
+    assert win.isFullScreen()
+    win._toggle_fullscreen()
+    assert not win.isFullScreen()
+    assert win.windowState() & Qt.WindowState.WindowMaximized
+
+
+def test_leaving_fullscreen_without_maximized_is_normal(qtbot: QtBot, tmp_path: Path) -> None:
+    win, _, _ = make_window(qtbot, tmp_path)
+    win.show()
+    win._toggle_fullscreen()
+    assert win.isFullScreen()
+    win._toggle_fullscreen()
+    assert not win.isFullScreen()
+    assert not win.windowState() & Qt.WindowState.WindowMaximized
 
 
 # --- startup ---------------------------------------------------------------
@@ -309,13 +343,13 @@ def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path: Path) -> None
 def test_save_geometry_updates_settings(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """D1: the geometry is stored as base64 text of Qt's saveGeometry()."""
     monkeypatch.setattr(main_window, "save_settings", lambda _s: None)
     win, _, _ = make_window(qtbot, tmp_path)
-    win.resize(900, 600)
+    win.setGeometry(120, 60, 900, 600)
     win._save_geometry()
-    parts = win._settings.window_geometry.split(",")
-    assert parts[2] == "900"
-    assert parts[3] == "600"
+    blob = win._settings.window_geometry
+    assert bytes(QByteArray.fromBase64(blob.encode("ascii"))) == bytes(win.saveGeometry())
 
 
 # --- playback screen integration (Phase 5) ---------------------------------

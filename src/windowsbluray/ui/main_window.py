@@ -19,7 +19,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 
-from PySide6.QtCore import QEvent, QPoint, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import (
     QCloseEvent,
     QDragEnterEvent,
@@ -157,6 +157,8 @@ class MainWindow(QMainWindow):
         # events; the home page's picker lists them.
         self._drive_discs: list[str] = []
         self._player_attached = False
+        # FIXES D1: whether the window was maximized before fullscreen.
+        self._was_maximized = False
         self._settings_dialog: SettingsDialog | None = None
         self._subs_applied = False
         # The preset the player started with, so "auto" only applies a change.
@@ -287,19 +289,26 @@ class MainWindow(QMainWindow):
     # --- geometry ----------------------------------------------------------
 
     def _restore_geometry(self) -> None:
+        """FIXES D1: Qt's own serialisation, base64 text.
+
+        The old "x,y,w,h" stored the *frame* position while ``setGeometry``
+        expects the position without the frame, so the window crept upward
+        on every start. ``saveGeometry``/``restoreGeometry`` handle the
+        frame, a maximized window and a missing monitor.
+        """
         geo = self._settings.window_geometry
-        parts = geo.split(",") if geo else []
-        if len(parts) == 4:
+        if geo:
             try:
-                x, y, width, height = (int(part) for part in parts)
-                self.setGeometry(x, y, width, height)
-                return
+                data = QByteArray.fromBase64(geo.encode("ascii"))
             except ValueError:
-                log.warning("ignoring bad window geometry %r", geo)
+                data = QByteArray()
+            if self.restoreGeometry(data):
+                return
+            log.warning("ignoring bad window geometry %r", geo)
         self.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
     def _save_geometry(self) -> None:
-        self._settings.window_geometry = f"{self.x()},{self.y()},{self.width()},{self.height()}"
+        self._settings.window_geometry = bytes(self.saveGeometry().toBase64()).decode("ascii")
         save_settings(self._settings)
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -520,8 +529,15 @@ class MainWindow(QMainWindow):
 
     def _toggle_fullscreen(self) -> None:
         if self.isFullScreen():
-            self.showNormal()
+            # FIXES D1: leaving fullscreen returns to maximized when the
+            # window was maximized before, and to normal otherwise.
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            self._was_maximized = False
         else:
+            self._was_maximized = bool(self.windowState() & Qt.WindowState.WindowMaximized)
             self.showFullScreen()
         self._video.sync_overlays()
 

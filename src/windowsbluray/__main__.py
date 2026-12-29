@@ -33,6 +33,26 @@ log = logging.getLogger(__name__)
 # replaces it instead of writing every line twice.
 _log_handler: logging.FileHandler | None = None
 
+# FIXES D4: how long the self-test's playback step waits for the end-file
+# event. The real run waits up to ten seconds; the tests shrink it.
+SELF_TEST_PLAYBACK_TIMEOUT_S = 10.0
+
+
+def _request_end_file(m: Any) -> None:
+    """Ask libmpv to deliver END_FILE events to ``m``.
+
+    python-mpv never turns the event on by itself — the same call
+    ``MpvPlayer._enable_file_events`` makes — so the self-test requests it
+    through the module's private function when it exists.
+    """
+    import mpv as mpv_module
+
+    request = getattr(mpv_module, "_mpv_request_event", None)
+    handle = getattr(m, "_event_handle", None)
+    if request is None or handle is None:
+        return
+    request(handle, mpv_module.MpvEventID.END_FILE, 1)
+
 
 def configure_logging() -> None:
     """Log to the app log file (FIXES C1).
@@ -97,9 +117,18 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
             raise RuntimeError("mpv-version came back empty")
 
     def play_wav() -> None:
+        """FIXES D4: play a real file and wait for its end.
+
+        The old step deleted the WAV right after the non-blocking
+        ``loadfile`` and never checked the result, so it proved nothing.
+        The file is deleted only after the playback check.
+        """
         import os
         import tempfile
+        import threading
         import wave
+
+        import mpv as mpv_module
 
         handle, path = tempfile.mkstemp(suffix=".wav")
         os.close(handle)
@@ -109,7 +138,26 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
                 wav.setsampwidth(2)
                 wav.setframerate(8000)
                 wav.writeframes(b"\x00\x00" * 8000)  # one second of silence
-            holder["m"].loadfile(path)
+            m = holder["m"]
+            _request_end_file(m)
+            finished = threading.Event()
+            reasons: list[Any] = []
+
+            def on_event(event: Any) -> None:
+                # Runs on python-mpv's event thread; only touch the Event
+                # and the list (PLAN.md section 3, fact 14).
+                event_id = getattr(event, "event_id", None)
+                if getattr(event_id, "value", event_id) != mpv_module.MpvEventID.END_FILE:
+                    return
+                reasons.append(getattr(getattr(event, "data", None), "reason", None))
+                finished.set()
+
+            m.register_event_callback(on_event)
+            m.loadfile(path)
+            if not finished.wait(timeout=SELF_TEST_PLAYBACK_TIMEOUT_S):
+                raise RuntimeError("no end-file event arrived in time")
+            if not reasons or reasons[0] != mpv_module.MpvEventEndFile.EOF:
+                raise RuntimeError(f"the file did not play to its end (reason {reasons[0]!r})")
         finally:
             try:
                 os.unlink(path)

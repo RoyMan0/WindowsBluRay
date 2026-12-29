@@ -51,6 +51,12 @@ class StubEvent:
 class StubMpv:
     """Records everything a test may inspect and offers small drive helpers."""
 
+    # FIXES D4: tests set this class attribute to an ``MpvEventEndFile``
+    # reason; every ``loadfile`` then fires an END_FILE event with that
+    # reason, as if the file had played. The self-test's playback step
+    # needs it; the player tests fire events by hand and leave it None.
+    auto_end_file: Any = None
+
     def __init__(
         self,
         *flags: str,
@@ -99,6 +105,8 @@ class StubMpv:
     ) -> None:
         self.operations.append(f"loadfile:{filename}")
         self.loaded.append((filename, mode, index, options))
+        if self.auto_end_file is not None:
+            self.fire_event(StubEvent(MpvEventID.END_FILE, self.auto_end_file))
 
     # -- observers and events ------------------------------------------
 

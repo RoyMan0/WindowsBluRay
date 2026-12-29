@@ -155,3 +155,29 @@ def test_runtime_module_never_imports_mpv() -> None:
     # Importing runtime must not pull in python-mpv: libmpv may be missing.
     source = Path(runtime.__file__).read_text(encoding="utf-8")
     assert "import mpv" not in source
+
+
+def test_preload_always_uses_the_winmode_flag(
+    app_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D5: the preload always passes the winmode flag it needs."""
+    (app_dir / "libaacs.dll").write_bytes(b"")
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class FakeWinDLL:
+        def __init__(self, path: str, **kwargs: object) -> None:
+            calls.append((path, kwargs))
+
+    monkeypatch.setattr(runtime.ctypes, "WinDLL", FakeWinDLL, raising=False)
+    runtime._preload_user_libraries()
+    assert calls, "the found library should have been loaded"
+    for _path, kwargs in calls:
+        assert kwargs.get("winmode") == runtime._WINMODE
+
+
+def test_preload_has_no_flagless_fallback() -> None:
+    """D5: ``winmode`` has existed since Python 3.8 and the app needs
+    ``>=3.12``, so the ``TypeError`` fallback is gone; loading without the
+    flag would hide missing dependencies."""
+    source = Path(runtime.__file__).read_text(encoding="utf-8")
+    assert "except TypeError" not in source

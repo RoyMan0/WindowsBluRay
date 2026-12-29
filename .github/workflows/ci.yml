@@ -83,7 +83,11 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: WindowsBluRay
-          path: dist
+          # FIXES D3: upload-artifact stores the *contents* of
+          # dist/WindowsBluRay, so the download must land back in that
+          # folder; downloading into dist would leave no WindowsBluRay
+          # folder to zip.
+          path: dist/WindowsBluRay
       - name: Zip the bundle and hash it
         working-directory: dist
         run: |

@@ -4,7 +4,11 @@ WindowsBluRay bundles or links against the third-party software listed
 below. The project itself is GPL-3.0-or-later, because the bundled libmpv
 build is a GPL build. This file is a good-faith attribution list, not legal
 advice; each project's own license governs its own code, so check the
-respective `LICENSE` files before redistributing anything.
+respective `LICENSE` files before redistributing anything. The license
+labels were corrected in FIXES D6 and checked against the installed
+packages' metadata where possible (python-mpv); PyInstaller is a build
+dependency that is not installed here, and FFmpeg and libmpv live inside
+the bundled DLL.
 
 ## mpv / libmpv
 
@@ -22,8 +26,10 @@ The playback engine, bundled as `libmpv-2.dll`.
 Decoding and demuxing inside the bundled mpv build.
 
 - <https://ffmpeg.org/>
-- License: LGPL-2.1-or-later; a build that enables GPL components (some
-  encoders and decoders) is GPL-2.0-or-later as a whole.
+- License: GPL-2.0-or-later as built into the bundled libmpv, which is a
+  GPL build (FIXES D6). Upstream FFmpeg's own default is LGPL-2.1-or-later;
+  a build that enables GPL components (some encoders and decoders) is GPL
+  as a whole, and that is what is bundled here.
 
 ## libbluray
 
@@ -52,7 +58,10 @@ The widget toolkit and its Python binding. The app uses PySide6-Essentials.
 The Python wrapper around libmpv used by the player.
 
 - <https://github.com/mpv-python/python-mpv>
-- License: MIT.
+- License: GPL-2.0-or-later OR LGPL-2.1-or-later — python-mpv inherits the
+  underlying libmpv's license (FIXES D6; checked against the `License`
+  field of the installed package's metadata, which reads `GPLv2+ or
+  LGPLv2.1+`).
 
 ## Python
 
@@ -67,4 +76,7 @@ Builds the Windows release bundle from source; it is a build tool, not part
 of the app's runtime.
 
 - <https://github.com/pyinstaller/pyinstaller>
-- License: GPL-2.0.
+- License: GPL-2.0-or-later, with an exception that allows distributing
+  applications built with PyInstaller (FIXES D6). PyInstaller is a build
+  dependency and is not installed on the development machine, so this label
+  comes from the review, not from package metadata.

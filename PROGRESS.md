@@ -19,7 +19,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 11, fixes B1 to B6
 - [x] Phase 12, fixes B7 to B11
 - [x] Phase 13, fixes C
-- [ ] Phase 14, fixes D
+- [x] Phase 14, fixes D
 - [ ] Phase 15, fixes E
 - [ ] Phase 16, fixes final check
 
@@ -488,6 +488,32 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   674 lines, past the 350 guideline for the reasons already recorded in
   Phases 3, 5 and 6.
 
+- Phase 14 plan, decided up front: `FIXES.md` Part D items D1 to D6 only.
+  Same workflow as Phases 10 to 13: a failing test first, then the fix, then
+  the box in `FIXES.md` is ticked. D1 replaces the "x,y,w,h" geometry string
+  with Qt's own `saveGeometry()`/`restoreGeometry()` serialised as base64
+  text (the frame position made the window creep upward on every start), and
+  leaving fullscreen returns to maximized when the window was maximized
+  before; the geometry tests are updated to the new format. D2 wraps each
+  `DwmSetWindowAttribute` call in `style_title_bar` in `try/except OSError`
+  with a log line, so a Windows version without caption colors cannot crash
+  startup. D3 points the release job's `download-artifact` at
+  `dist/WindowsBluRay`, because `upload-artifact` stores the *contents* of
+  the folder. D4 makes the self-test's playback step wait up to 10 seconds
+  for the END_FILE event (requested through python-mpv's private
+  `_mpv_request_event`, like `MpvPlayer` does), require the reason to be
+  end of file, and delete the WAV afterwards; `tests/mpv_stub.py` gains an
+  opt-in `auto_end_file` knob so `loadfile` can fire an END_FILE event, and
+  the two self-test tests that assumed playback never completes are updated
+  to use it. D5 removes the `TypeError` fallback in `runtime.py`'s DLL
+  preload: `winmode` exists since Python 3.8 and the app needs `>=3.12`, and
+  loading without the flag would hide missing dependencies. D6 corrects the
+  `THIRD_PARTY.md` labels (python-mpv is `GPL-2.0-or-later OR
+  LGPL-2.1-or-later`, checked against the installed package's metadata;
+  PyInstaller is GPL-2.0-or-later with the built-apps exception; FFmpeg is
+  GPL as built into the bundled libmpv) and retires the "from memory"
+  warning in PROGRESS.md's known issues.
+
 ## Done
 
 All ten phases are complete and `.venv/bin/python tools/check.py` passes:
@@ -604,6 +630,35 @@ C1 to C3 (the two log files side by side, the awake request, the silenced
 dialogs) still needs a Windows check; everything here runs against stubs
 and the no-op winapi.
 
+Phase 14, fixes D, is complete: `.venv/bin/python tools/check.py` passes
+with 717 tests. Every item got a failing test first: D1 the window geometry
+is now Qt's own `saveGeometry()`/`restoreGeometry()` serialised as base64
+text, so the frame position can no longer make the window creep upward on
+every start, and leaving fullscreen returns to maximized when the window was
+maximized before (the geometry tests were updated to the new format); D2
+each `DwmSetWindowAttribute` call in `style_title_bar` is wrapped in
+`try/except OSError` with a log line, so a Windows version without caption
+colors cannot crash the startup, and one failure does not stop the other
+attribute; D3 the release job downloads the artifact into
+`dist/WindowsBluRay`, because `upload-artifact` stores the folder's
+*contents*, so there is a `WindowsBluRay` folder left to zip; D4 the
+self-test's playback step now requests the END_FILE event (through
+python-mpv's private `_mpv_request_event`, like `MpvPlayer` does), waits up
+to ten seconds for it, requires the reason to be end of file, and deletes
+the WAV only afterwards — `tests/mpv_stub.py` gained an opt-in
+`auto_end_file` knob and the two self-test tests that assumed playback never
+completes were updated to use it; D5 the `TypeError` fallback in the DLL
+preload is gone (`winmode` exists since Python 3.8 and the app needs
+`>=3.12`, and loading without the flag would hide missing dependencies);
+D6 `THIRD_PARTY.md` carries the corrected labels — python-mpv is
+`GPL-2.0-or-later OR LGPL-2.1-or-later` (checked against the installed
+package's metadata), PyInstaller is GPL-2.0-or-later with the built-apps
+exception, FFmpeg is GPL as built into the bundled libmpv — and the stale
+"from memory" known issue is retired. The Windows side of D1, D2 and D4
+(the real frame offset, the real `OSError`, the real END_FILE arrival) still
+needs a Windows check; everything here runs against stubs and the offscreen
+platform.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -622,11 +677,16 @@ and the no-op winapi.
   defensively; without it, Dolby Vision content is classified by gamma like
   any other HDR. Needs a check against a real DV disc; see "Needs Windows
   check".
-- The license labels in `THIRD_PARTY.md` (python-mpv MIT, PyInstaller
-  GPL-2.0, libplacebo LGPL-2.1-or-later, FFmpeg LGPL-2.1-or-later) come
-  from memory and could not be checked against each project's own LICENSE
-  file, because this machine has no internet access. The file says so at the
-  top; verify each label before the repository goes public.
+- Phase 13 C4: the drive picker only updates while the drive monitor polls,
+  and the monitor pauses polling during playback (section 5.5), so a disc
+  inserted during playback joins the picker only after playback ends. That
+  is the monitor's existing behaviour, not something Phase 13 changed.
+- Phase 14 D6 settled the license labels: python-mpv is `GPL-2.0-or-later OR
+  LGPL-2.1-or-later` (verified against the installed package's metadata),
+  PyInstaller is GPL-2.0-or-later with the built-apps exception, and FFmpeg
+  is GPL as built into the bundled libmpv. The "from memory" warning is
+  retired; `THIRD_PARTY.md` now says which labels were checked and which
+  come from the review.
 - On the offscreen test platform, moving the cursor delivers enter events to
   the *hidden* overlay windows, so `pointer_inside` turns true even when a
   bar is not shown. The Phase 10 A4 tests therefore assert that a move
@@ -655,7 +715,10 @@ and the no-op winapi.
 - `runtime.prepare()` on a real Windows machine: libmpv discovery, the
   `libaacs.dll`/`libbdplus.dll` preload, and `JAVA_HOME`/`LIBBLURAY_CP` being
   picked up by libbluray. On the Linux dev machine only the fallback path runs.
-- The `winmode=0x1100` `ctypes.WinDLL` load flag on the target Python version.
+- ~~The `winmode=0x1100` `ctypes.WinDLL` load flag on the target Python
+  version.~~ Phase 14 D5 removed the `TypeError` fallback: `winmode` has
+  existed since Python 3.8 and the app needs `>=3.12`, so the flag is always
+  passed. Nothing to check any more.
 - Real `bd://` playback through libmpv: `bluray-device`, `loadfile`, the `start`
   option and the edition/playlist mapping (`MpvPlayer.load_disc`,
   `current_playlist`).
@@ -682,6 +745,15 @@ and the no-op winapi.
   releases it on pause, stop, end, error and close, and that
   `winapi.suppress_disk_dialogs()` (`SetErrorMode`) silences the
   disk-error dialogs. On the Linux dev machine winapi is a no-op.
+- The Phase 14 items on real Windows: that the restored geometry no longer
+  creeps upward on every start (D1 — the offscreen platform has no window
+  frame, so the frame-offset bug cannot be reproduced here), that a window
+  maximized before fullscreen is maximized again when leaving fullscreen
+  (D1), that `DwmSetWindowAttribute` really raises `OSError` on a Windows
+  version without caption colors and the logged failure does not crash the
+  startup (D2), and that the self-test's playback step sees the END_FILE
+  event with reason EOF within the ten-second timeout (D4 — this machine
+  has no libmpv at all).
 - The section 6.2/6.3 video options on real hardware: `gpu-next`/`d3d11`/
   `d3d11va`, the `gpu`/`no` `safe_video` fallback, `ewa_lanczossharp` versus
   `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).

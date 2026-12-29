@@ -123,6 +123,20 @@ def test_ci_release_job_is_tag_gated() -> None:
     assert "sha256sum" in text  # the release carries the zip and its hash
 
 
+def test_ci_release_job_downloads_into_the_bundle_folder() -> None:
+    """D3: upload-artifact stores the *contents* of dist/WindowsBluRay, so
+    the release job must download into dist/WindowsBluRay; downloading
+    into dist would leave no WindowsBluRay folder to zip."""
+    text = _ci_text()
+    release = text.split("  release:", 1)[1]
+    download = release.split("Download the built bundle", 1)[1].split("Zip the bundle", 1)[0]
+    assert "path: dist/WindowsBluRay" in download
+    # The zip step still zips the WindowsBluRay folder from dist.
+    zip_step = release.split("Zip the bundle", 1)[1]
+    assert "working-directory: dist" in zip_step
+    assert "WindowsBluRay" in zip_step
+
+
 # ------------------------------------------------------------------------ docs
 
 
@@ -161,6 +175,16 @@ def test_third_party_lists_every_component_and_the_pinned_build() -> None:
     # The exact release URL of the pinned GPL build, per section 11.
     assert "mpv-dev-x86_64-20261210-git-afd386480c.7z" in text
     assert "LGPL-3.0" in text  # Qt and PySide6
+
+
+def test_third_party_license_labels_are_the_corrected_ones() -> None:
+    """D6: the labels corrected in FIXES Part D, checked where possible
+    against the installed packages' metadata."""
+    text = (_REPO / "THIRD_PARTY.md").read_text(encoding="utf-8")
+    assert "License: MIT" not in text  # python-mpv is not MIT
+    assert "GPL-2.0-or-later OR LGPL-2.1-or-later" in text  # python-mpv
+    assert "exception that allows distributing" in text  # PyInstaller
+    assert "as built into the bundled libmpv" in text  # FFmpeg
 
 
 def test_windows_testing_covers_every_plan_scenario() -> None:

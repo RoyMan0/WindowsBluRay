@@ -45,12 +45,12 @@ A review of the finished build found these problems. The existing tests pass bec
 
 ## Part D: Windows and packaging
 
-- [ ] **D1. The window moves on every start.** `_save_geometry` stores the frame position, but `setGeometry` expects the position without the frame, so the window creeps upward. Use Qt's `saveGeometry()` and `restoreGeometry()` with base64 text. That also handles maximized windows and missing monitors. Leaving fullscreen must return to maximized if it was maximized before. Update the geometry tests.
-- [ ] **D2. A title bar failure can crash startup.** `DwmSetWindowAttribute` uses `restype = HRESULT`, which raises `OSError` on Windows versions without caption colors. Catch and log it for each call.
-- [ ] **D3. The release job will fail.** `upload-artifact` stores the *contents* of `dist/WindowsBluRay`, so downloading into `dist` leaves no `WindowsBluRay` folder to zip. Download into `dist/WindowsBluRay`.
-- [ ] **D4. The self-test does not test playback.** It deletes the WAV right after the non-blocking `loadfile` call and never checks the result. Wait up to 10 seconds for the end-file event, require the reason to be end of file, and delete the file afterward.
-- [ ] **D5. Wrong comment.** `winmode` has existed since Python 3.8. Remove the `TypeError` fallback in `runtime.py`; loading without the flag would hide missing dependencies.
-- [ ] **D6. License labels.** In `THIRD_PARTY.md`: python-mpv is `GPL-2.0-or-later OR LGPL-2.1-or-later`. PyInstaller is GPL-2.0-or-later with an exception that allows distributing built apps. FFmpeg is GPL as built into this libmpv. Read the installed packages' metadata where possible, then remove the "from memory" warning.
+- [x] **D1. The window moves on every start.** `_save_geometry` stores the frame position, but `setGeometry` expects the position without the frame, so the window creeps upward. Use Qt's `saveGeometry()` and `restoreGeometry()` with base64 text. That also handles maximized windows and missing monitors. Leaving fullscreen must return to maximized if it was maximized before. Update the geometry tests.
+- [x] **D2. A title bar failure can crash startup.** `DwmSetWindowAttribute` uses `restype = HRESULT`, which raises `OSError` on Windows versions without caption colors. Catch and log it for each call.
+- [x] **D3. The release job will fail.** `upload-artifact` stores the *contents* of `dist/WindowsBluRay`, so downloading into `dist` leaves no `WindowsBluRay` folder to zip. Download into `dist/WindowsBluRay`.
+- [x] **D4. The self-test does not test playback.** It deletes the WAV right after the non-blocking `loadfile` call and never checks the result. Wait up to 10 seconds for the end-file event, require the reason to be end of file, and delete the file afterward.
+- [x] **D5. Wrong comment.** `winmode` has existed since Python 3.8. Remove the `TypeError` fallback in `runtime.py`; loading without the flag would hide missing dependencies.
+- [x] **D6. License labels.** In `THIRD_PARTY.md`: python-mpv is `GPL-2.0-or-later OR LGPL-2.1-or-later`. PyInstaller is GPL-2.0-or-later with an exception that allows distributing built apps. FFmpeg is GPL as built into this libmpv. Read the installed packages' metadata where possible, then remove the "from memory" warning.
 
 ## Part E: appearance
 
