@@ -21,10 +21,37 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 13, fixes C
 - [x] Phase 14, fixes D
 - [x] Phase 15, fixes E
-- [ ] Phase 16, fixes final check
+- [x] Phase 16, fixes final check
 
 ## Decisions
 
+- Phase 16 plan, decided up front: `FIXES.md` section Finish only — re-run
+  `tools/screenshots.py`, update this file, and confirm `tools/check.py`
+  passes — plus `PLAN.md`'s requirement to confirm that every ticked
+  `FIXES.md` item is really fixed and has a test. The confirmation ran as
+  three parallel read-only audits covering A1 to B6, B7 to C7 and D1 to E8,
+  each citing the fix site and the covering test for every item, followed by
+  direct spot checks: 53 cited test names confirmed to exist, the key code
+  sites re-read (the `prev` disc-menu command, the playlist-0 resume rule,
+  the chapter-step guards, the base64 geometry round trip, the 24 px icon
+  sizes, the 36 px/12 px title-row metrics, the "Key file" labels), and the
+  regenerated screenshots analysed programmatically (this session cannot
+  view images): all 48 PNGs non-blank, and the empty home page's accent
+  "Open folder" row centred (x 474..706 around the image centre 590),
+  showing E1 in the re-rendered output. All 37 ticked items verified as
+  fixed with tests; no old behaviour survives in `src/` or `tests/`.
+- Phase 16 findings, recorded without code changes: the Phase 13 C7
+  allow-list of deliberate test-surface accessors did not individually name
+  a few of the same kind — `MessageOverlay.detail`/`has_copy_button`,
+  `MenuRow.text`/`checked`, `SeekBar.position`/`duration`, the
+  `VideoSurface.menu_mode` getter and `BitReader.eof`/`size`. All are used
+  by the test suite and stay, per C7's decision; this note completes the
+  list. The audits also flagged the unreachable `else 0` fallback in
+  `ResumeStore.record` — `should_save` rejects a `None` playlist first —
+  which stays as the type narrowing that lets `ResumeEntry.playlist: int`
+  type-check. Current sizes: `controls.py` is 347 lines — Phase 13's C7
+  dead-code removal took it back under the 350 guideline (Phase 15's E5
+  edits added three lines), and `main_window.py` is now about 690.
 - Phase 15 plan, decided up front: `FIXES.md` Part E items E1 to E8 only.
   Same workflow as Phases 10 to 14: a failing position test first, then the
   fix, then the box in `FIXES.md` is ticked. The rendered screenshots were
@@ -725,6 +752,24 @@ pixel tests on the offscreen platform; the rendered look on real Windows
 (font metrics, DPI scaling and the native widget sizes behind the stylesheet)
 still needs a Windows check.
 
+Phase 16, fixes final check, is complete: `.venv/bin/python tools/check.py`
+passes with 742 tests. The phase confirmed every one of the 37 ticked
+`FIXES.md` items is really fixed and has at least one test asserting the
+fixed behaviour — three parallel read-only audits plus direct spot checks
+(53 cited test names re-confirmed to exist, key code sites re-read, and the
+regenerated screenshots analysed programmatically: all 48 PNGs non-blank and
+the Phase 15 E1 centring visible in the rendered output). Two findings are
+recorded under Decisions rather than fixed: the Phase 13 C7 list of deliberate
+test-surface accessors is completed with the few more of the same kind found
+by the audit, and the unreachable `else 0` fallback in `ResumeStore.record`
+stays as the type narrowing that lets `ResumeEntry.playlist` type-check.
+`tools/screenshots.py` was re-run and all 48 screenshots regenerated, and the
+duplicate Phase 13 C4 entry in Known issues was removed. Like Phase 9, the
+"everything is committed locally" part of the Finish section cannot be done
+from this session — its rules make the repository read-only and hand the
+commit to the runner; the working tree holds only the Phase 16 documentation
+changes and nothing has been pushed.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -768,10 +813,6 @@ still needs a Windows check.
   of the codes, so `en`/`eng` match but rare forms like `de` versus `ger`
   do not; a disc whose German track is labelled `ger` while the setting is
   `de` falls back to the first subtitle track.
-- Phase 13 C4: the drive picker only updates while the drive monitor polls,
-  and the monitor pauses polling during playback (section 5.5), so a disc
-  inserted during playback joins the picker only after playback ends. That
-  is the monitor's existing behaviour, not something Phase 13 changed.
 
 ## Needs Windows check
 
@@ -862,7 +903,9 @@ still needs a Windows check.
 - The rendered screenshots (`tools/screenshots.py`) viewed on a real machine
   at 100, 125 and 150 percent scaling: this session had no image viewing
   capability, so clipping, overlap, alignment and contrast were checked
-  geometrically, not visually.
+  geometrically, not visually. The set was regenerated at the end of
+  Phase 16 after the Phase 15 appearance fixes; the visual check on a real
+  machine is still pending.
 - The PyInstaller build itself (`WindowsBluRay.spec` on pyinstaller==6.22.3,
   Windows): that the Analysis collects the app and the lazy `mpv` import,
   that the Qt excludes break nothing in the frozen app, that the frozen UI

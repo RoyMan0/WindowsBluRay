@@ -67,6 +67,6 @@ The images in `screenshots/` show layout problems that the geometry tests cannot
 
 ## Finish
 
-- [ ] Run `tools/screenshots.py` again.
-- [ ] Update `PROGRESS.md`: correct any statement that is no longer true, and add anything new under "Needs Windows check".
-- [ ] `tools/check.py` passes, everything is committed locally, nothing is pushed.
+- [x] Run `tools/screenshots.py` again.
+- [x] Update `PROGRESS.md`: correct any statement that is no longer true, and add anything new under "Needs Windows check".
+- [x] `tools/check.py` passes, everything is committed locally, nothing is pushed.
