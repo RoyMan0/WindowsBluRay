@@ -13,7 +13,9 @@ properly before scanning another source, the debounced saving of volume and
 subtitle brightness, and resolving the "auto" quality choice against the
 battery state. Phase 20 reads the home page's Java state from the runtime
 and gives the shutdown a watchdog: a hung Java stop ends the process after
-eight seconds instead of holding it.
+eight seconds instead of holding it. Phase 23 (UPDATE3 A5) hides the window
+during the shutdown, before the player is stopped, so the close looks
+immediate while a disc opens.
 """
 
 from __future__ import annotations
@@ -323,13 +325,19 @@ class MainWindow(QMainWindow):
         stopped. The position and the settings are written first, then a
         daemon watchdog is armed: if the shutdown does not finish within
         ``SHUTDOWN_WATCHDOG_S``, it logs a warning and ends the process.
-        A normal shutdown cancels the watchdog.
+        A normal shutdown cancels the watchdog. UPDATE3 A5: the window is
+        hidden after the saves and before the player is stopped, so the
+        close looks immediate even while a disc opens.
         """
         if self._shutdown_done:
             return  # UPDATE2 D5: closeEvent already saved and stopped everything
         self._shutdown_done = True
         self._save_progress()
         self._save_geometry()
+        # UPDATE3 A5: the window disappears at once. Stopping the player can
+        # take a long time while a disc opens, and the close must look
+        # immediate; the watchdog below still ends the process if it hangs.
+        self.hide()
         done = threading.Event()
         self._shutdown_thread = threading.Thread(
             target=_shutdown_watchdog, args=(done,), name="shutdown-watchdog", daemon=True

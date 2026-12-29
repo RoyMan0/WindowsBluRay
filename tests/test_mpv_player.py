@@ -3,6 +3,9 @@
 No libmpv, disc or Windows is needed: ``mpv_stub.install`` puts a fake ``mpv``
 module into ``sys.modules`` and ``runtime.prepare`` is a no-op, so ``MpvPlayer``
 runs against the stub. The stub records everything the player asks libmpv to do.
+UPDATE3 Part A: the player's file state machine runs waiting requests through a
+queued signal, so the tests that need delivery take the ``qapp`` fixture and
+pump the event loop with ``processEvents()``.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from pathlib import Path
 
 import mpv_stub
 import pytest
+from PySide6.QtWidgets import QApplication
 
 from windowsbluray import paths, runtime, winapi
 from windowsbluray.player.base import Edition, is_disc_menu
@@ -215,9 +219,11 @@ def test_load_disc_before_attach_is_safe(monkeypatch: pytest.MonkeyPatch) -> Non
 # --- FIXES B1: the loaded flag and the state reset -------------------------
 
 
-def test_load_disc_resets_the_previous_title(player: MpvPlayer) -> None:
+def test_load_disc_resets_the_previous_title(player: MpvPlayer, qapp: QApplication) -> None:
     """B1: the old position, duration and playlist must not survive into the
-    next disc, or the 5-second save writes them under the new disc's id."""
+    next disc, or the 5-second save writes them under the new disc's id.
+    UPDATE3 A2: the second load waits for the first file's END_FILE, so the
+    test fires it and pumps the queued request before checking the reset."""
     player.load_disc("E:", "longest")
     player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
     player._m.change("time-pos", 3735.0)
@@ -231,6 +237,10 @@ def test_load_disc_resets_the_previous_title(player: MpvPlayer) -> None:
     player._m.change("video-params", {"dw": 1920, "dh": 1080})
     assert player.current_playlist() == 800
     player.load_disc("F:", "longest", 12.5)
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
     state = player.snapshot()
     assert state["position"] == 0.0
     assert state["duration"] == 0.0
@@ -332,14 +342,23 @@ def test_load_disc_menu_target_always_uses_auto_tracks(player: MpvPlayer) -> Non
     assert stub.properties["sid"] == "auto"  # not "no": the menu keeps its choices
 
 
-def test_load_disc_other_targets_keep_the_b4_behaviour(player: MpvPlayer) -> None:
+def test_load_disc_other_targets_keep_the_b4_behaviour(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
     """UPDATE2 A1: only the menu target changes; the other targets keep the
-    B4 resets (sid no unless subtitles are on by default)."""
+    B4 resets (sid no unless subtitles are on by default). UPDATE3 A2: the
+    second load waits behind the first file's opening, so its END_FILE is
+    fired and the queued request pumped before the second load runs."""
     player.load_disc("E:", "longest")
     assert player._m.properties["aid"] == "auto"
     assert player._m.properties["sid"] == "no"
-    player.load_disc("E:", "mpls/00800")
+    player.load_disc("E:", "mpls/00800")  # waits behind the opening
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
     assert player._m.properties["sid"] == "no"
+    assert player._m.loaded[-1][0] == "bd://mpls/00800"
 
 
 # --- end-file and file-loaded events ---------------------------------------
@@ -422,13 +441,19 @@ def test_first_position_after_load_is_logged_once(
 
 
 def test_the_opening_timing_is_rearmed_by_every_load_disc(
-    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+    player: MpvPlayer, qapp: QApplication, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """B2: a second load_disc times the new opening, not the old one."""
+    """B2: a second load_disc times the new opening, not the old one.
+    UPDATE3 A2: the second load waits for the first file's END_FILE, so the
+    test fires it and pumps the queued request before the second opening."""
     with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
         player.load_disc("E:", "longest")
         player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
-        player.load_disc("F:", "longest")
+        player.load_disc("F:", "longest")  # waits: the first file is stopped
+        player._m.fire_event(
+            mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+        )
+        qapp.processEvents()
         player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
     assert sum(1 for record in caplog.records if "file loaded" in record.getMessage()) == 2
 
@@ -602,3 +627,338 @@ def test_video_rect_from_osd_dimensions(player: MpvPlayer) -> None:
         "h": 1080,
     }
     assert player.video_rect() == (0, 100, 1920, 880)
+
+
+# --- UPDATE3 Part A: the player never blocks while a disc opens -----------
+
+
+def test_first_load_runs_at_once_and_sets_opening(player: MpvPlayer) -> None:
+    """A1: loadfile runs only in idle, and calling it sets opening."""
+    player.load_disc("E:", "longest")
+    assert player._file_state == "opening"
+    assert player._m.loaded[-1][0] == "bd://longest"
+
+
+def test_file_loaded_sets_open(player: MpvPlayer) -> None:
+    """A1: FILE_LOADED sets open."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert player._file_state == "open"
+
+
+def test_end_file_sets_idle_for_every_reason(player: MpvPlayer) -> None:
+    """A1: END_FILE, for any reason, sets idle, so the next load runs at once
+    and no event can belong to an older file."""
+    for reason in (
+        mpv_stub.MpvEventEndFile.EOF,
+        mpv_stub.MpvEventEndFile.RESTARTED,
+        mpv_stub.MpvEventEndFile.ABORTED,
+        mpv_stub.MpvEventEndFile.QUIT,
+        mpv_stub.MpvEventEndFile.ERROR,
+        mpv_stub.MpvEventEndFile.REDIRECT,
+    ):
+        player.load_disc("E:", "longest")
+        assert player._file_state == "opening"
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+        assert player._file_state == "open"
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, reason))
+        assert player._file_state == "idle"
+
+
+def test_stop_is_sent_only_in_open(player: MpvPlayer) -> None:
+    """A1: stop is sent to mpv only in open; it then sets closing. In idle
+    and in opening nothing goes out yet."""
+    player.stop()  # idle: nothing to stop, no command
+    assert player._m.commands == []
+    player.load_disc("E:", "longest")  # opening
+    player.stop()  # opening: the stop waits, no command yet
+    assert player._m.commands == []
+    assert player._file_state == "opening"
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.stop()  # open: the stop goes out
+    assert player._m.commands == [("stop",)]
+    assert player._file_state == "closing"
+
+
+def test_a_waiting_load_is_sent_when_the_file_finishes_opening(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
+    """A2: a load that arrives while a file is opening waits in the one slot
+    and runs on the UI thread once the state is idle again."""
+    player.load_disc("E:", "longest")  # runs at once
+    player.load_disc("F:", "mpls/00800", 5.0)  # waits
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()  # the request runs on the UI thread, not here
+    assert player._m.commands == [("stop",)]  # the opened file is stopped
+    assert player._file_state == "closing"
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest", "bd://mpls/00800"]
+    assert player._file_state == "opening"
+
+
+def test_two_quick_requests_run_only_the_last(player: MpvPlayer, qapp: QApplication) -> None:
+    """A2: a newer request replaces the waiting one, so only the last runs."""
+    player.load_disc("E:", "longest")
+    player.load_disc("F:", "mpls/00800")
+    player.load_disc("G:", "menu")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest", "bd://menu"]
+
+
+def test_a_waiting_stop_is_sent_when_the_file_finishes_opening(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
+    """A2: when a file finishes opening while a stop waits, the stop is sent
+    and the file closes."""
+    player.load_disc("E:", "longest")
+    player.stop()  # the stop waits; the opening goes on
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    assert player._file_state == "closing"
+
+
+def test_stop_while_opening_replaces_a_waiting_load(player: MpvPlayer, qapp: QApplication) -> None:
+    """A2: stop() replaces a waiting load, so the requested file never runs."""
+    player.load_disc("E:", "longest")
+    player.load_disc("F:", "menu")  # waits
+    player.stop()  # replaces the waiting load with a stop
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+
+
+def test_stop_in_closing_empties_the_slot(player: MpvPlayer, qapp: QApplication) -> None:
+    """A2: a stop in closing empties the slot, so nothing runs afterwards."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("F:", "menu")  # stored, stop sent: closing
+    assert player._file_state == "closing"
+    player.stop()  # empties the slot
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+
+
+def test_a_replaced_file_is_silent(player: MpvPlayer) -> None:
+    """A3: while a request replaced the file, no public signal is emitted at
+    all, but the cached state keeps updating."""
+    signals: list[str] = []
+    player.file_loaded.connect(lambda: signals.append("file_loaded"))
+    player.ended.connect(lambda: signals.append("ended"))
+    player.failed.connect(lambda: signals.append("failed"))
+    player.log_line.connect(lambda *_args: signals.append("log_line"))
+    player.duration_changed.connect(lambda _value: signals.append("duration"))
+    player.tracks_changed.connect(lambda _tracks: signals.append("tracks"))
+    player.load_disc("E:", "longest")
+    player.load_disc("F:", "menu")  # replaces the opening: quiet
+    assert player._quiet
+    player._m.emit_log("warn", "", "a warning of the replaced file")
+    player._m.change("duration", 100.0)
+    player._m.change("track-list", [{"id": 1, "type": "audio"}])
+    assert signals == []
+    assert player.snapshot()["duration"] == 100.0
+    assert player.snapshot()["tracks"] == [{"id": 1, "type": "audio"}]
+
+
+def test_quiet_ends_when_the_requested_load_starts(player: MpvPlayer, qapp: QApplication) -> None:
+    """A3: quiet is cleared when the load the user asked for starts, so its
+    events reach the interface again."""
+    loaded: list[bool] = []
+    player.file_loaded.connect(lambda: loaded.append(True))
+    player.load_disc("E:", "longest")
+    player.load_disc("F:", "menu")  # quiet
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()  # the replaced file is stopped
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()  # the menu load starts: quiet cleared
+    assert not player._quiet
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert loaded == [True]  # only the user's file reports loading
+
+
+def test_an_error_in_a_quiet_file_is_a_warning_without_paths(
+    player: MpvPlayer, qapp: QApplication, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A3: an END_FILE with an error in a replaced file is logged as a
+    warning without paths; nothing else happens."""
+    failed: list[str] = []
+    ended: list[bool] = []
+    player.failed.connect(failed.append)
+    player.ended.connect(lambda: ended.append(True))
+    player.load_disc("E:", "longest")
+    player.stop()  # Back: the stop waits, the file becomes quiet
+    # The path is built from parts: check_public rejects a literal Windows
+    # home directory path in any file, and the test must prove the warning
+    # carries no path either (UPDATE3 A3).
+    hidden = "hiddendiscuser"
+    player._m.emit_log("error", "", f"AACS error at C:\\Users\\{hidden}\\discs\\movie")
+    with caplog.at_level(logging.WARNING, logger="windowsbluray.player.mpv_player"):
+        player._m.fire_event(
+            mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.ERROR)
+        )
+    qapp.processEvents()
+    assert failed == []
+    assert ended == []
+    warnings = [record.getMessage() for record in caplog.records]
+    assert warnings, "the replaced file's error must be logged"
+    assert hidden not in " ".join(warnings)
+    assert "[path]" in " ".join(warnings)
+
+
+def test_properties_set_in_closing_are_deferred(player: MpvPlayer, qapp: QApplication) -> None:
+    """A4: in closing no mpv call happens; a property waits, the last value
+    per name wins, and it is applied when the state becomes idle."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("F:", "menu")  # closing
+    assert player._file_state == "closing"
+    player.set_volume(50)
+    player.set_volume(70)
+    player.set_deinterlace("yes")
+    assert player._m.properties["volume"] == "100"  # attach's value, unchanged
+    assert player._m.properties["deinterlace"] == "auto"
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.properties["volume"] == 70
+    assert player._m.properties["deinterlace"] == "yes"
+
+
+def test_deferred_values_survive_an_immediate_load(player: MpvPlayer, qapp: QApplication) -> None:
+    """A4: a property set during closing is not lost when the next load
+    starts before the queued request of the idle transition was delivered."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("F:", "menu")  # closing
+    player.set_volume(60)  # deferred
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    # The state is idle now, but the queued request is not delivered yet.
+    player.load_disc("G:", "longest")  # runs at once, before any delivery
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert player._m.properties["volume"] == 60
+    qapp.processEvents()  # the delivery now finds the state opening: nothing
+    assert player._m.properties["volume"] == 60
+
+
+def test_an_immediate_load_replaces_an_undelivered_request(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
+    """A2: a load that runs at once in idle replaces the request still in
+    the slot, so the older one cannot run after its delivery."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("F:", "menu")  # waits: the open file is stopped, closing
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    # The state is idle, but F's load is still in the slot: the queued
+    # delivery has not happened yet.
+    player.load_disc("G:", "longest")  # runs at once and replaces the slot
+    assert player._file_state == "opening"
+    qapp.processEvents()  # the deliveries find the state opening: nothing runs
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest", "bd://longest"]
+    assert player._m.commands == [("stop",)]  # only F's stop, never another
+
+
+def test_a_stop_in_idle_replaces_an_undelivered_request(
+    player: MpvPlayer, qapp: QApplication
+) -> None:
+    """A2: stop() in idle empties the slot, so a request that has not been
+    delivered yet cannot run afterwards."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player.load_disc("F:", "menu")  # waits: the open file is stopped, closing
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    # The state is idle, but F's load is still in the slot.
+    player.stop()  # the newest request: nothing may run after it
+    qapp.processEvents()
+    assert [entry[0] for entry in player._m.loaded] == ["bd://longest"]
+    assert player._m.commands == [("stop",)]
+
+
+def test_commands_and_gets_do_nothing_in_closing(player: MpvPlayer) -> None:
+    """A4: in closing a command does nothing and a get returns None. The
+    stop that started the closing went out before the state changed."""
+    player.load_disc("E:", "longest")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("chapter-list", [{"time": 0.0}, {"time": 60.0}])
+    player._m.change("chapter", 0)
+    player._m.properties["osd-dimensions"] = {"ml": 0, "mt": 0, "w": 1920, "h": 1080}
+    assert player.video_rect() == (0, 0, 1920, 1080)  # open: the get works
+    player.load_disc("F:", "menu")  # closing; the stop command went out before
+    assert player._m.commands == [("stop",)]
+    player.seek_to(10)
+    player.chapter_step(1)
+    player.menu_command("popup")
+    assert player._m.commands == [("stop",)]
+    assert player.video_rect() == (0, 0, 0, 0)  # closing: the get is None
+
+
+def test_back_while_opening_then_play(player: MpvPlayer, qapp: QApplication) -> None:
+    """UPDATE3 A2: Back during an opening stores a stop; the opening ends
+    quietly; the next Play runs at once."""
+    loaded: list[bool] = []
+    player.file_loaded.connect(lambda: loaded.append(True))
+    player.load_disc("E:", "longest")  # the disc is opening
+    player.stop()  # Back
+    assert player._m.commands == []  # the stop waits for the opening
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._file_state == "idle"
+    assert loaded == []  # the replaced opening is silent
+    player.load_disc("E:", "longest")  # Play
+    assert player._m.loaded[-1][0] == "bd://longest"
+    assert player._file_state == "opening"
+    assert not player._quiet
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert loaded == [True]
+
+
+def test_disc_menu_while_opening(player: MpvPlayer, qapp: QApplication) -> None:
+    """UPDATE3 A2: the Disc menu request replaces the opening; the menu is
+    loaded after the replaced file is stopped, and only the menu reports."""
+    loaded: list[bool] = []
+    player.file_loaded.connect(lambda: loaded.append(True))
+    player.load_disc("E:", "longest")  # the disc is opening
+    player.load_disc("E:", "menu")  # Disc menu: replaces the opening
+    assert player._quiet
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    qapp.processEvents()
+    assert player._m.commands == [("stop",)]
+    assert player._file_state == "closing"
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert player._m.loaded[-1][0] == "bd://menu"
+    assert not player._quiet
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert loaded == [True]

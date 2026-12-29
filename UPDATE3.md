@@ -29,19 +29,19 @@ Two logs from a real Windows PC show where the wait before a movie comes from. T
 - python-mpv calls are synchronous. Any call made during that wait blocks the UI thread. Today the window freezes when the user presses Back while a disc opens and then presses Play.
 - After `stop` on a loaded file, mpv sends `END_FILE`. It sends `FILE_LOADED` or `END_FILE` when an opening ends.
 
-- [ ] **A1. One state for the file in mpv.** Give `MpvPlayer` a private state with four values: `idle`, `opening`, `open`, `closing`.
+- [x] **A1. One state for the file in mpv.** Give `MpvPlayer` a private state with four values: `idle`, `opening`, `open`, `closing`.
   - `loadfile` is called only in `idle`. It sets `opening`.
   - `FILE_LOADED` sets `open`. `END_FILE`, for any reason, sets `idle`.
   - `stop` is sent to mpv only in `open`. It sets `closing`.
   - So a new disc or title is always: `stop`, wait for `END_FILE`, then `loadfile`. `END_FILE` events can then never belong to an older file.
-- [ ] **A2. One waiting request.** A request that cannot run now is stored in a single slot; a newer request replaces it.
+- [x] **A2. One waiting request.** A request that cannot run now is stored in a single slot; a newer request replaces it.
   - `load_disc` in `idle` runs at once. In `opening` or `closing` it is stored. In `open` it is stored, and `stop` is sent.
   - `stop()` in `opening` empties the slot and stores "stop". In `closing` it empties the slot. In `idle` it does nothing.
   - When a file finishes opening while a stop or a load is waiting, send `stop`. When the state becomes `idle`, run a waiting load.
   - mpv events arrive on another thread. Waiting requests must run on the UI thread: emit a private signal and connect it with `Qt.ConnectionType.QueuedConnection`.
-- [ ] **A3. A replaced opening is silent.** Add a private flag `_quiet`. While it is set, `MpvPlayer` still updates its cached state but emits no public signal at all, `log_line` and `failed` included. It is set when a request replaces a file that is opening or open, or when `stop()` is called, and cleared when a load that the user asked for starts. An `END_FILE` with an error in a quiet file is logged as a warning, without a path, and nothing else happens.
-- [ ] **A4. No mpv calls in `closing`.** In that state, `_set_property` stores the value and applies it when the state becomes `idle`; the last value for a name wins. `_command` does nothing and `_get` returns `None`.
-- [ ] **A5. Closing the window looks immediate.** In `MainWindow.shutdown`, hide the window after everything is saved and before the player is stopped. The watchdog from `UPDATE2.md` D5 stays as it is: it ends the process when a disc is still opening.
+- [x] **A3. A replaced opening is silent.** Add a private flag `_quiet`. While it is set, `MpvPlayer` still updates its cached state but emits no public signal at all, `log_line` and `failed` included. It is set when a request replaces a file that is opening or open, or when `stop()` is called, and cleared when a load that the user asked for starts. An `END_FILE` with an error in a quiet file is logged as a warning, without a path, and nothing else happens.
+- [x] **A4. No mpv calls in `closing`.** In that state, `_set_property` stores the value and applies it when the state becomes `idle`; the last value for a name wins. `_command` does nothing and `_get` returns `None`.
+- [x] **A5. Closing the window looks immediate.** In `MainWindow.shutdown`, hide the window after everything is saved and before the player is stopped. The watchdog from `UPDATE2.md` D5 stays as it is: it ends the process when a disc is still opening.
 
 Existing tests that load a second disc without firing the events of the first one describe the old behavior; make them fire `FILE_LOADED` or `END_FILE`. Write tests for: Back while opening, then Play; Disc menu while opening; two quick requests, where only the last one runs; an opening that fails after Back.
 

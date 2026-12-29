@@ -28,7 +28,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 20, update D
 - [x] Phase 21, update E
 - [x] Phase 22, update final check
-- [ ] Phase 23, ready discs A
+- [x] Phase 23, ready discs A
 - [ ] Phase 24, ready discs B
 - [ ] Phase 25, ready discs C
 - [ ] Phase 26, ready discs D
@@ -36,6 +36,82 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 ## Decisions
 
+- Phase 23 implementation notes, recorded as the work landed. A1: `MpvPlayer`
+  has a private `_file_state` with the four values `idle`, `opening`, `open`,
+  `closing` (module constants `_FILE_IDLE` and friends); `loadfile` runs only
+  in `idle` via `_begin_load` and sets `opening`; `FILE_LOADED` sets `open`;
+  `END_FILE` for any reason sets `idle`; `stop` is sent to mpv only in `open`
+  and sets `closing`. A2: one `_pending` slot holds `("stop",)` or
+  `("load", device, target, start)`; a newer request replaces it. `load_disc`
+  runs at once in `idle`, is stored in `opening` or `closing`, and in `open`
+  is stored while `stop` goes out. `stop()` in `opening` replaces the slot
+  with "stop", in `closing` and `idle` empties it. `_run_pending`, connected
+  to the private `_pending_ready` signal with `Qt.ConnectionType.QueuedConnection`,
+  runs the waiting request on the UI thread: in `open` it sends `stop` (the
+  waiting load stays for the `idle`), in `idle` it applies the deferred values
+  and runs a waiting load. Two race pins beyond the letter of the spec: a
+  load that runs at once in `idle`, and a `stop()` in `idle`, both clear the
+  slot, so a request whose queued delivery has not happened yet cannot run
+  afterwards ("a newer request replaces it"). A3: `_quiet` guards every public
+  emit — `log_line`, `failed`, `ended`, `file_loaded`, and every property
+  signal — while the cached state keeps updating; it is set when a request
+  replaces an opening or open file or when `stop()` is called, and cleared in
+  `_begin_load`; an `END_FILE` with reason ERROR in a quiet file logs one
+  warning whose message has every path-like token replaced by `[path]`
+  (`_redact_paths`). A4: in `closing` `_set_property` stores into `_deferred`
+  (the last value per name wins), `_command` does nothing and `_get` returns
+  `None`; `_apply_deferred` runs when the state becomes `idle` in
+  `_run_pending`, and also at the start of `_begin_load` so a value cannot be
+  lost when a load starts before the queued delivery (pinned by
+  `test_deferred_values_survive_an_immediate_load`). A5: `MainWindow.shutdown`
+  calls `self.hide()` after `_save_progress()`/`_save_geometry()` and before
+  the watchdog and the player stop; the UPDATE2 D5 watchdog is untouched.
+  Tests: 19 new tests in `tests/test_mpv_player.py` (including the four the
+  spec names — Back while opening then Play, Disc menu while opening, two
+  quick requests where only the last runs, an opening that fails after Back)
+  and one in `tests/test_main_window.py`; the three existing tests that load a
+  second disc without firing the first one's events now fire `FILE_LOADED`/
+  `END_FILE` and pump with `qapp.processEvents()`, with every original
+  assertion kept. The queued delivery needs an event loop, so the tests that
+  need it take the pytest-qt `qapp` fixture; emitting a queued signal without
+  a QApplication was verified safe (the event is dropped). The state machine
+  leans on real mpv delivering `FILE_LOADED`/`END_FILE` — see "Needs Windows
+  check". `tools/check.py` passes with 948 tests; the commit belongs to the
+  runner.
+- Phase 23 plan, decided up front: `UPDATE3.md` Part A items A1 to A5 only,
+  each with a failing test first, then the fix, then the box in `UPDATE3.md`
+  is ticked. A1: `MpvPlayer` gets a private file state with the four values
+  `idle`, `opening`, `open`, `closing` — `loadfile` runs only in `idle` and
+  sets `opening`; `FILE_LOADED` sets `open`; `END_FILE` for any reason sets
+  `idle`; `stop` is sent to mpv only in `open` and sets `closing`, so a new
+  disc or title is always stop, wait for `END_FILE`, then load, and an
+  `END_FILE` can never belong to an older file. A2: one waiting-request
+  slot — `load_disc` runs at once in `idle`, is stored in `opening` or
+  `closing`, and in `open` is stored while `stop` is sent; `stop()` in
+  `opening` empties the slot and stores "stop", in `closing` empties it, in
+  `idle` does nothing; when a file finishes opening while a stop or a load
+  waits, `stop` goes out, and when the state becomes `idle` a waiting load
+  runs. mpv events arrive on another thread, so waiting requests run on the
+  UI thread through a private signal connected with
+  `Qt.ConnectionType.QueuedConnection`. A3: the private `_quiet` flag —
+  while it is set the player keeps updating its cached state but emits no
+  public signal at all, `log_line` and `failed` included; it is set when a
+  request replaces an opening or open file or when `stop()` is called, and
+  cleared when a load the user asked for starts; an `END_FILE` with an
+  error in a quiet file is logged as a warning without paths and nothing
+  else happens. A4: in `closing` `_set_property` stores the value (the last
+  per name wins) and it is applied when the state becomes `idle`, `_command`
+  does nothing and `_get` returns `None`. A5: `MainWindow.shutdown` hides
+  the window after everything is saved and before the player is stopped;
+  the UPDATE2 D5 watchdog stays as it is. Existing tests that load a second
+  disc without firing the first one's events describe the old behavior and
+  are corrected to fire `FILE_LOADED` or `END_FILE` (UPDATE3 says so); new
+  tests cover Back while opening then Play, Disc menu while opening, two
+  quick requests where only the last runs, and an opening that fails after
+  Back. Because the queued signal needs an event loop, the player tests
+  that need delivery take the pytest-qt `qapp` fixture and pump with
+  `processEvents()`; emitting a queued signal without a QApplication was
+  checked to be safe (the event is dropped, never a crash).
 - Review after Phase 22: `tools/fetch_java.py` was run on Linux against the
   real servers with a real JDK 17. It produced 759 and 33 classes, as planned.
   Running it on Windows and in CI still needs a check. The review also fixed
@@ -1311,6 +1387,31 @@ edits. PROGRESS.md now states plainly that nothing about Java on Windows is
 confirmed until the CI build and a real disc have shown it. The commit
 belongs to the runner.
 
+Phase 23, ready discs A, is complete: `.venv/bin/python tools/check.py`
+passes with 948 tests. Every UPDATE3 Part A item got a failing test first:
+A1 `MpvPlayer` keeps a private four-value file state — `loadfile` runs only
+in `idle` and sets `opening`, `FILE_LOADED` sets `open`, `END_FILE` for any
+reason sets `idle`, and `stop` is sent to mpv only in `open` and sets
+`closing`, so a new disc or title is always stop, wait for `END_FILE`, then
+load, and an `END_FILE` can never belong to an older file; A2 one
+waiting-request slot, replaced by a newer request, with the waiting request
+run on the UI thread through a private signal connected with
+`Qt.ConnectionType.QueuedConnection`, plus two race pins (a load that runs
+at once in `idle` and a `stop()` in `idle` both clear the slot); A3 the
+`_quiet` flag silences every public signal for a replaced file while the
+cached state keeps updating, and a replaced file's `END_FILE` error becomes
+one path-redacted warning; A4 in `closing` property sets are deferred (last
+per name wins) until the state is `idle`, commands do nothing and gets
+return `None`; A5 `MainWindow.shutdown` hides the window after the saves and
+before the player is stopped, with the UPDATE2 D5 watchdog untouched. The
+four named scenarios are tested — Back while opening then Play, Disc menu
+while opening, two quick requests where only the last runs, an opening that
+fails after Back — and the three existing tests that described the old
+"load a second disc at once" behavior now fire the first file's events, with
+every original assertion kept. The state machine leans on real mpv delivering
+`FILE_LOADED`/`END_FILE`; see "Needs Windows check". The commit belongs to
+the runner.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1560,3 +1661,13 @@ belongs to the runner.
   (`exc.strerror` instead of the raw exception text) read usefully in
   `app.log` on a real unreadable file. The hardened logging itself is pure
   Python and fully tested on Linux.
+- The Phase 23 items on a real machine: that the file state machine really
+  sees `FILE_LOADED` when a disc finishes opening and `END_FILE` after every
+  `stop` and every replaced `loadfile`, in the order the state machine needs
+  (the UPDATE3 facts were checked in the pinned mpv source, but never against
+  this machine's libmpv — there is none here); that pressing Back while a
+  4K disc opens no longer freezes the window, and that a Disc menu press
+  during an opening really loads the menu afterwards; and that hiding the
+  window in `shutdown` makes the close look immediate while a disc opens,
+  with the watchdog still ending a hung stop. All of it is stubbed on the
+  Linux dev machine.

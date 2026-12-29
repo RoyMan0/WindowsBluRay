@@ -362,6 +362,27 @@ def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path: Path) -> None
     assert player.called("shutdown")
 
 
+def test_shutdown_hides_the_window_after_saving_and_before_stopping(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE3 A5: closing the window looks immediate — everything is saved
+    first, the window is hidden before the player is stopped (a stop can
+    take a long time while a disc opens), and the window is gone."""
+    order: list[str] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: order.append("settings"))
+    win, player, _ = make_window(qtbot, tmp_path)
+    win.show()
+
+    def stop_spy() -> None:
+        order.append("hidden" if not win.isVisible() else "visible")
+        order.append("stop")
+
+    player.stop = stop_spy  # type: ignore[method-assign]
+    win.shutdown()
+    assert order == ["settings", "hidden", "stop"]
+    assert not win.isVisible()
+
+
 def test_shutdown_saves_everything_first(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

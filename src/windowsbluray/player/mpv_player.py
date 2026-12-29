@@ -4,6 +4,13 @@ PLAN.md section 6.5. ``import mpv`` happens only inside ``__init__`` because
 it fails when libmpv is missing. python-mpv callbacks run on another thread;
 they may only emit Qt signals and update plain state, never touch widgets or
 call back into mpv.
+
+UPDATE3 Part A: mpv opens a disc on its own thread and ``stop``, a second
+``loadfile`` and ``terminate`` cancel the opening — after which mpv waits for
+that thread, which cannot be interrupted. python-mpv calls are synchronous,
+so the player keeps a file state (idle, opening, open, closing), queues one
+waiting request at a time, runs waiting requests on the UI thread through a
+queued signal, and stays silent about a file the user replaced.
 """
 
 from __future__ import annotations
@@ -14,6 +21,8 @@ import time
 from collections import deque
 from typing import Any
 
+from PySide6.QtCore import Qt, Signal
+
 from windowsbluray import errors, runtime, winapi
 from windowsbluray.player import options as mpv_options
 from windowsbluray.player.base import Edition, PlayerBase, initial_state
@@ -23,6 +32,19 @@ log = logging.getLogger(__name__)
 
 POSITION_INTERVAL = 0.2  # at most five position_changed signals per second
 MAX_LOG_LINES = 50  # warning and error lines kept for a failed message
+
+# UPDATE3 A1: the four values of the file's state in mpv. ``loadfile`` runs
+# only in idle and sets opening; FILE_LOADED sets open; END_FILE, for any
+# reason, sets idle; stop is sent to mpv only in open and sets closing.
+_FILE_IDLE = "idle"
+_FILE_OPENING = "opening"
+_FILE_OPEN = "open"
+_FILE_CLOSING = "closing"
+
+# UPDATE3 A3: the warning about a replaced file's error must never carry a
+# path, because the log lines behind the failure message do. Tokens that hold
+# a separator become ``[path]``.
+_PATH_IN_TEXT = re.compile(r"\S*[\\/]\S*")
 
 # Every property MpvPlayer observes (section 6.5). All can be None. The last
 # two feed the playback info panel of section 8.7 (dropped frames, frame rate).
@@ -86,6 +108,11 @@ def _as_number(value: object) -> float | None:
     return None
 
 
+def _redact_paths(text: str) -> str:
+    """Remove anything that looks like a folder path from a log line."""
+    return _PATH_IN_TEXT.sub("[path]", text)
+
+
 def parse_duration(label: str) -> float | None:
     """Seconds from the first time-like parenthesis, e.g. ``(01:52:10)``."""
     match = _DURATION_RE.search(label)
@@ -129,6 +156,11 @@ def parse_editions(entries: object) -> list[Edition]:
 class MpvPlayer(PlayerBase):
     """Drives a real libmpv instance (PLAN.md section 6.5)."""
 
+    # UPDATE3 A2: mpv events arrive on another thread. A waiting request must
+    # run on the UI thread, so the event handlers emit this private signal,
+    # connected with QueuedConnection in __init__.
+    _pending_ready = Signal()
+
     def __init__(self, settings: Settings, safe_video: bool = False) -> None:
         super().__init__()
         runtime.prepare(settings)  # must run before the import
@@ -159,6 +191,20 @@ class MpvPlayer(PlayerBase):
         self._load_started: float | None = None
         self._loaded_at: float | None = None
         self._first_position_logged = False
+        # UPDATE3 A1: the file's state in mpv. loadfile runs only in idle,
+        # stop is sent only in open; the events drive the transitions.
+        self._file_state = _FILE_IDLE
+        # UPDATE3 A2: the one waiting request — ``("stop",)`` or
+        # ``("load", device, target, start)``. A newer one replaces it.
+        self._pending: tuple[str, ...] | None = None
+        # UPDATE3 A3: while set, the player updates its cached state but
+        # emits no public signal at all.
+        self._quiet = False
+        # UPDATE3 A4: property values that wait for the closing to end.
+        self._deferred: dict[str, object] = {}
+        # UPDATE3 A2: waiting requests run on the UI thread, never on the
+        # mpv event thread the handlers run on.
+        self._pending_ready.connect(self._run_pending, Qt.ConnectionType.QueuedConnection)
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -220,7 +266,9 @@ class MpvPlayer(PlayerBase):
         line = f"[{prefix}] {text}".strip() if prefix else text.strip()
         if level in ("warn", "error", "fatal"):
             self._log_lines.append(line)
-        self.log_line.emit(level, prefix, text)
+        if not self._quiet:
+            # UPDATE3 A3: log_line is a public signal like any other.
+            self.log_line.emit(level, prefix, text)
 
     # -- property observers --------------------------------------------------
 
@@ -232,33 +280,40 @@ class MpvPlayer(PlayerBase):
             log.warning("property %s could not be handled", name, exc_info=True)
 
     def _handle_property(self, name: str, value: Any) -> None:
+        # UPDATE3 A3: while the replaced file is quiet, the cached state
+        # still updates, but no public signal is emitted at all.
         if name == "time-pos":
             self._on_time_pos(value)
         elif name == "duration":
             if value is not None:
                 duration = float(value)
                 self._state["duration"] = duration
-                self.duration_changed.emit(duration)
+                if not self._quiet:
+                    self.duration_changed.emit(duration)
         elif name == "pause":
             if value is not None:
                 paused = bool(value)
                 self._state["paused"] = paused
-                self.paused_changed.emit(paused)
+                if not self._quiet:
+                    self.paused_changed.emit(paused)
         elif name == "track-list":
             if isinstance(value, list):
                 self._state["tracks"] = value
-                self.tracks_changed.emit(value)
+                if not self._quiet:
+                    self.tracks_changed.emit(value)
         elif name == "chapter-list":
             if isinstance(value, list):
                 self._state["chapter_count"] = len(value)
-                self.chapters_changed.emit(value)
+                if not self._quiet:
+                    self.chapters_changed.emit(value)
         elif name == "chapter":
             chapter = _as_int(value)
             if chapter is not None:
                 self._state["chapter"] = chapter
         elif name == "edition-list":
             self._editions = parse_editions(value)
-            self.editions_changed.emit(self._editions)
+            if not self._quiet:
+                self.editions_changed.emit(self._editions)
         elif name == "current-edition":
             edition = _as_int(value)
             if edition is not None:
@@ -268,7 +323,8 @@ class MpvPlayer(PlayerBase):
             if value is not None:
                 active = bool(value)
                 self._state["menu_active"] = active
-                self.menu_active_changed.emit(active)
+                if not self._quiet:
+                    self.menu_active_changed.emit(active)
         elif name in (
             "video-params",
             "video-target-params",
@@ -281,17 +337,20 @@ class MpvPlayer(PlayerBase):
             if value is not None:
                 buffering = bool(value)
                 self._state["buffering"] = buffering
-                self.buffering_changed.emit(buffering)
+                if not self._quiet:
+                    self.buffering_changed.emit(buffering)
         elif name == "volume":
             volume = _as_int(value)
             if volume is not None:
                 self._state["volume"] = volume
-                self.volume_changed.emit(volume)
+                if not self._quiet:
+                    self.volume_changed.emit(volume)
         elif name == "mute":
             if value is not None:
                 muted = bool(value)
                 self._state["muted"] = muted
-                self.muted_changed.emit(muted)
+                if not self._quiet:
+                    self.muted_changed.emit(muted)
 
     def _on_time_pos(self, value: Any) -> None:
         if value is None:
@@ -303,7 +362,8 @@ class MpvPlayer(PlayerBase):
             self._first_position_logged = True
             log.info("first position after load in %.1f s", time.monotonic() - self._loaded_at)
         now = time.monotonic()
-        if now - self._last_position >= POSITION_INTERVAL:
+        if now - self._last_position >= POSITION_INTERVAL and not self._quiet:
+            # UPDATE3 A3: position_changed is a public signal like any other.
             self._last_position = now
             self.position_changed.emit(position)
 
@@ -340,7 +400,8 @@ class MpvPlayer(PlayerBase):
         else:  # hwdec-current
             info["hwdec"] = value if isinstance(value, str) else None
         self._state["video"] = info
-        self.video_info_changed.emit(info)
+        if not self._quiet:
+            self.video_info_changed.emit(info)
 
     def _playlist_for(self, edition: int) -> int | None:
         for item in self._editions:
@@ -351,16 +412,58 @@ class MpvPlayer(PlayerBase):
     # -- playback commands ---------------------------------------------------
 
     def load_disc(self, device: str, target: str, start: float = 0.0) -> None:
+        """Start a new disc or title (UPDATE3 A2).
+
+        A request that cannot run now waits in the one slot; a newer one
+        replaces it. In ``open`` the request is stored and ``stop`` is sent,
+        so a new file is always preceded by the old one's ``END_FILE`` and no
+        event can belong to an older file.
+        """
         if self._m is None:
             log.warning("load_disc called before attach; ignoring")
             return
+        state = self._file_state
+        if state == _FILE_OPEN:
+            # UPDATE3 A3: the request replaces an open file, so that file
+            # becomes quiet. The stop goes out while the state is still open.
+            self._quiet = True
+            self._pending = ("load", device, target, start)
+            self._command("stop")
+            self._file_state = _FILE_CLOSING
+        elif state in (_FILE_OPENING, _FILE_CLOSING):
+            # UPDATE3 A2: the request waits; a newer one replaces it. A file
+            # on its way out is already quiet (UPDATE3 A3).
+            self._quiet = True
+            self._pending = ("load", device, target, start)
+        else:
+            # UPDATE3 A2: the request runs at once. Any request still in the
+            # slot — its queued delivery has not happened yet — is replaced.
+            self._pending = None
+            self._begin_load(device, target, start)
+
+    def _begin_load(self, device: str, target: str, start: float) -> None:
+        """Send the loadfile to mpv. Only called when the state is idle
+        (UPDATE3 A1); calling it sets ``opening``.
+
+        FIXES B1: the previous title's state is dropped here, so the 5-second
+        resume save cannot write the old position, duration and playlist
+        under the new disc's id.
+        """
+        if self._m is None:
+            return
+        # UPDATE3 A3: the load the user asked for is no longer quiet.
+        self._quiet = False
+        # UPDATE3 A4: any property value that waited for the closing to end
+        # is applied here too, so it cannot be lost when a load starts before
+        # the queued request was delivered. The load's own values below are
+        # set after it, so they still win for their names.
+        self._apply_deferred()
         self._log_lines.clear()
-        # FIXES B1: drop the previous title's state before the new disc
-        # loads, so the 5-second resume save cannot write the old position,
-        # duration and playlist under the new disc's id.
         self._loaded = False
         self._start = start
-        # UPDATE2 B2: time this opening from load_disc until the file loads.
+        # UPDATE2 B2: time this opening from the loadfile until the file
+        # loads. A request that waited in the slot is timed from when it
+        # actually starts, so the line is the opening's own duration.
         self._load_started = time.monotonic()
         self._loaded_at = None
         self._first_position_logged = False
@@ -379,10 +482,14 @@ class MpvPlayer(PlayerBase):
         else:
             self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
         options = {"start": f"{start:.3f}"} if start > 0 else {}
+        self._file_state = _FILE_OPENING
         try:
             self._m.loadfile(f"bd://{target}", "replace", **options)
         except Exception:
+            # The file never opens. The state goes back to idle so the next
+            # request runs instead of waiting for an event that never comes.
             log.warning("could not load bd://%s", target, exc_info=True)
+            self._file_state = _FILE_IDLE
 
     def _reset_playback_state(self) -> None:
         """Clear everything that belongs to the title being replaced (B1).
@@ -403,7 +510,68 @@ class MpvPlayer(PlayerBase):
         self._editions = []
 
     def stop(self) -> None:
-        self._command("stop")
+        """Stop playback (UPDATE3 A2).
+
+        The stop is a request like any other: in ``open`` it goes out and the
+        file closes; in ``opening`` it replaces any waiting request and waits
+        for the opening to end; in ``closing`` it empties the slot; in
+        ``idle`` it does nothing.
+        """
+        state = self._file_state
+        if state == _FILE_OPEN:
+            # UPDATE3 A3: the file the user stops becomes quiet, so its
+            # END_FILE reaches nobody. The stop goes out while open.
+            self._quiet = True
+            self._pending = None
+            self._command("stop")
+            self._file_state = _FILE_CLOSING
+        elif state == _FILE_OPENING:
+            self._quiet = True
+            self._pending = ("stop",)
+        elif state == _FILE_CLOSING:
+            self._pending = None
+        else:
+            # idle: nothing to stop. A request still in the slot has not been
+            # delivered yet; the stop is the newest request, so it replaces
+            # it (UPDATE3 A2).
+            self._pending = None
+
+    def _run_pending(self) -> None:
+        """Run a waiting request. UI thread only (UPDATE3 A2).
+
+        Connected to the private ``_pending_ready`` signal with
+        ``QueuedConnection``: mpv events arrive on another thread, and a
+        python-mpv call made while a disc opens would block the UI thread.
+        """
+        if self._shut_down or self._m is None:
+            return
+        if self._file_state == _FILE_OPEN:
+            if self._pending is None:
+                return
+            # UPDATE3 A2: a file that finished opening while a stop or a
+            # load waits is stopped; the waiting load stays for the idle.
+            if self._pending[0] == "stop":
+                self._pending = None
+            self._command("stop")
+            self._file_state = _FILE_CLOSING
+        elif self._file_state == _FILE_IDLE:
+            # UPDATE3 A4: the values that waited for the closing end apply.
+            self._apply_deferred()
+            pending = self._pending
+            self._pending = None
+            if pending is not None and pending[0] == "load":
+                self._begin_load(pending[1], pending[2], pending[3])
+            # A waiting "stop" in idle does nothing (UPDATE3 A2).
+
+    def _apply_deferred(self) -> None:
+        """Apply the property values that waited for the closing to end
+        (UPDATE3 A4). Runs on the UI thread when the state is idle."""
+        if not self._deferred:
+            return
+        deferred = self._deferred
+        self._deferred = {}
+        for name, value in deferred.items():
+            self._set_property(name, value)
 
     def set_paused(self, paused: bool) -> None:
         self._set_property("pause", "yes" if paused else "no")
@@ -534,8 +702,9 @@ class MpvPlayer(PlayerBase):
         value = getattr(event_id, "value", event_id)
         event_ids = self._mpv_module.MpvEventID
         if value == event_ids.FILE_LOADED:
-            # FIXES B1: the new title is open; its position starts where
-            # load_disc asked for it.
+            # UPDATE3 A1: the file finished opening. FIXES B1: its position
+            # starts where load_disc asked for it.
+            self._file_state = _FILE_OPEN
             self._loaded = True
             self._state["position"] = self._start
             if self._load_started is not None:
@@ -543,17 +712,35 @@ class MpvPlayer(PlayerBase):
                 log.info("file loaded in %.1f s", time.monotonic() - self._load_started)
                 self._load_started = None
                 self._loaded_at = time.monotonic()
-            self.file_loaded.emit()
+            if not self._quiet:
+                # UPDATE3 A3: a file the user replaced is silent.
+                self.file_loaded.emit()
+            # UPDATE3 A2: a waiting request runs on the UI thread.
+            self._pending_ready.emit()
             return
         if value != event_ids.END_FILE:
             return
         reason = getattr(getattr(event, "data", None), "reason", None)
         end_file = self._mpv_module.MpvEventEndFile
+        # UPDATE3 A1: END_FILE, for any reason, sets idle, so the next load
+        # runs at once and no event can belong to an older file.
+        self._file_state = _FILE_IDLE
+        if self._quiet:
+            if reason == end_file.ERROR:
+                # UPDATE3 A3: an error in a replaced file is logged as a
+                # warning without paths, and nothing else happens.
+                log.warning(
+                    "the replaced file could not be opened: %s",
+                    _redact_paths(self._failure_message()),
+                )
+            self._pending_ready.emit()
+            return
         if reason == end_file.EOF:
             self.ended.emit()
         elif reason == end_file.ERROR:
             self.failed.emit(self._failure_message())
         # QUIT, ABORTED and REDIRECT emit nothing (section 6.5).
+        self._pending_ready.emit()
 
     def _failure_message(self) -> str:
         explained = errors.explain(list(self._log_lines))
@@ -563,6 +750,11 @@ class MpvPlayer(PlayerBase):
 
     def _set_property(self, name: str, value: object) -> None:
         if self._m is None:
+            return
+        if self._file_state == _FILE_CLOSING:
+            # UPDATE3 A4: no mpv call in closing; the value waits and the
+            # last one per name wins. It is applied when idle.
+            self._deferred[name] = value
             return
         try:
             # Not ``self._m[name]``: python-mpv maps that to ``options/<name>``.
@@ -577,16 +769,16 @@ class MpvPlayer(PlayerBase):
             self._set_property(name, value)
 
     def _command(self, name: str, *args: object) -> None:
-        if self._m is None:
-            return
+        if self._m is None or self._file_state == _FILE_CLOSING:
+            return  # UPDATE3 A4: no commands in closing
         try:
             self._m.command(name, *args)
         except Exception:
             log.warning("command %s failed", name, exc_info=True)
 
     def _get(self, name: str) -> Any:
-        if self._m is None:
-            return None
+        if self._m is None or self._file_state == _FILE_CLOSING:
+            return None  # UPDATE3 A4: no gets in closing
         try:
             return getattr(self._m, name)  # the live property, not an option
         except Exception:
