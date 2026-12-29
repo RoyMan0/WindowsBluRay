@@ -814,6 +814,11 @@ changes and nothing has been pushed.
   playback screen is open. Time labels and the info panel widen for wide
   fonts, which fixed the first Windows CI failure.
 
+- After Phase 16: the first self-test on Windows failed at `mpv-version`,
+  because python-mpv's `m[name]` reads options, not properties. The same
+  mistake made `video_rect()` always empty, so the mouse did not work in disc
+  menus. Both now use real properties, and the test stub refuses `m[name]`.
+
 ## Needs Windows check
 
 - Real optical drive open, insert/eject and volume labels (`winapi.optical_drives`,

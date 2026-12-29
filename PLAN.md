@@ -300,7 +300,7 @@ class MpvPlayer(PlayerBase):
         # observe properties and end-file / file-loaded events here
 
     def load_disc(self, device, target, start=0.0):
-        self._m["bluray-device"] = device
+        self._m._set_property("bluray-device", device)
         options = {"start": f"{start:.3f}"} if start > 0 else {}
         self._m.loadfile(f"bd://{target}", "replace", **options)
 ```

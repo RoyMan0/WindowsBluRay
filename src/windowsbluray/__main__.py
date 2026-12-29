@@ -110,10 +110,11 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
 
     def apply(options: dict[str, str]) -> None:
         for key, value in options.items():
-            holder["m"][key] = value
+            # The same call MpvPlayer makes; it raises for an unknown name.
+            holder["m"]._set_property(key, value)
 
     def read_version() -> None:
-        if not holder["m"]["mpv-version"]:
+        if not holder["m"].mpv_version:
             raise RuntimeError("mpv-version came back empty")
 
     def play_wav() -> None:

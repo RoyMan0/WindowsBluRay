@@ -541,7 +541,10 @@ class MpvPlayer(PlayerBase):
         if self._m is None:
             return
         try:
-            self._m[name] = value
+            # Not ``self._m[name]``: python-mpv maps that to ``options/<name>``.
+            # The public attribute form hides unknown names, so this uses the
+            # method behind it.
+            self._m._set_property(name, value)
         except Exception:
             log.warning("could not set %s", name, exc_info=True)
 
@@ -561,6 +564,6 @@ class MpvPlayer(PlayerBase):
         if self._m is None:
             return None
         try:
-            return self._m[name]
+            return getattr(self._m, name)  # the live property, not an option
         except Exception:
             return None

@@ -82,17 +82,32 @@ class StubMpv:
         self.get_errors: set[str] = set()
 
     # -- property access, like mpv.MPV ----------------------------------
+    #
+    # In python-mpv, ``m[name]`` reads and writes ``options/<name>``, not the
+    # live property. Reading ``m["osd-dimensions"]`` or ``m["mpv-version"]``
+    # fails, because those are not options. The stub refuses this form, so the
+    # code under test must use the real properties.
 
     def __setitem__(self, name: str, value: Any) -> None:
+        raise AssertionError(f"m[{name!r}] sets an option, not the live property")
+
+    def __getitem__(self, name: str) -> Any:
+        raise AssertionError(f"m[{name!r}] reads an option, not the live property")
+
+    def _set_property(self, name: str, value: Any) -> None:
         self.operations.append(f"set:{name}")
         if name in self.set_errors:
             raise OSError(f"stub refuses to set {name}")
         self.properties[name] = value
 
-    def __getitem__(self, name: str) -> Any:
-        if name in self.get_errors:
-            raise KeyError(name)
-        return self.properties.get(name)
+    def __getattr__(self, name: str) -> Any:
+        """Only called for names that are not real attributes of the stub."""
+        if name.startswith("__") or name == "properties":
+            raise AttributeError(name)
+        name = name.replace("_", "-")
+        if name in self.get_errors or name not in self.properties:
+            raise AttributeError(f"mpv property does not exist: {name}")
+        return self.properties[name]
 
     # -- commands and files ---------------------------------------------
 
