@@ -46,6 +46,13 @@ choose **More info** → **Run anyway**.
 - Audio, subtitle and chapter switching, deinterlacing, audio passthrough and
   a subtitle brightness slider (HDR) in the More popup.
 - The playback position, remembered per disc.
+- Discs from an optical drive open in the background while the home screen
+  is shown — "Getting the disc ready...", then "Ready to play" — so Play
+  and Disc menu start at once. This can be turned off in Settings →
+  Playback ("Get discs ready in the background").
+- The window never freezes while a disc opens: Back and Play keep working.
+- A "Save logs..." button (Settings → About) writes a ZIP of the logs with
+  personal details removed, ready to send as a report.
 - Failures explained in plain language, with a "Copy details" button.
 
 ## What it does not do

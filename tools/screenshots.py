@@ -208,6 +208,7 @@ def _home_state(
     drives: tuple[str, ...] = (),
     titles_expanded: bool = False,
     show_short: bool = False,
+    prepared: str | None = None,
 ) -> tuple[QWidget, list[QWidget]]:
     window, _player = _make_window()
     home = window._home
@@ -223,6 +224,10 @@ def _home_state(
         home.set_resume(resume)
     if len(drives) > 1:
         home.set_drives(list(drives))
+    if prepared is not None:
+        # UPDATE3 B8: the home page's secondary line, as the player's
+        # prepared_changed signal sets it.
+        home.set_prepared(prepared)
     if size is not None:
         window.resize(*size)
     window.show()
@@ -326,6 +331,11 @@ def build() -> list[State]:
         State("home-scanning", partial(_home_state, scanning=True)),
         State("home-disc", partial(_home_state, disc=_disc())),
         State("home-resume", partial(_home_state, disc=_disc(), resume=POSITION)),
+        State(
+            "home-preparing",
+            partial(_home_state, disc=_disc(), prepared="opening"),
+        ),
+        State("home-ready", partial(_home_state, disc=_disc(), prepared="ready")),
         State("home-no-menu", partial(_home_state, disc=_disc(MenuKind.NONE))),
         State("home-bdj", partial(_home_state, disc=_disc(MenuKind.BDJ))),
         State("home-drives", partial(_home_state, disc=_disc(), drives=("E:", "F:"))),
@@ -362,23 +372,22 @@ def capture(root: QWidget, overlays: list[QWidget]) -> QImage:
 
     The overlays are separate top-level windows, so they are not part of the
     window grab; each one is pasted at its global position relative to the
-    root, in physical pixels.
+    root. The positions stay in logical pixels: the painter works in the
+    image's logical pixels and scales by the device pixel ratio itself, so
+    multiplying them by the scale again would push every overlay but the
+    top bar outside the image at 125 percent (Phase 27).
     """
     from PySide6.QtCore import QPoint
     from PySide6.QtGui import QPainter
 
     image = root.grab().toImage()
-    scale = root.devicePixelRatioF()
     origin = root.mapToGlobal(QPoint(0, 0))
     painter = QPainter(image)
     for overlay in overlays:
         if not overlay.isVisible():
             continue
         position = overlay.mapToGlobal(QPoint(0, 0)) - origin
-        painter.drawImage(
-            QPoint(round(position.x() * scale), round(position.y() * scale)),
-            overlay.grab().toImage(),
-        )
+        painter.drawImage(position, overlay.grab().toImage())
     painter.end()
     return image
 

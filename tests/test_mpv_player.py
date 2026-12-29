@@ -1071,6 +1071,24 @@ def test_prepare_disc_in_idle_runs_at_once(player: MpvPlayer) -> None:
     assert player._quiet
 
 
+def test_prepare_disc_menu_target_uses_auto_sid(player: MpvPlayer, qapp) -> None:
+    """Phase 27: the prepared disc opens exactly as ``load_disc`` does —
+    the menu target gets ``sid`` auto, like
+    ``test_load_disc_menu_target_always_uses_auto_tracks`` pins for a load,
+    so the prepared menu keeps the disc's own audio and subtitle choices."""
+    stub = player._m
+    stub.properties["sid"] = 5
+    player.prepare_disc("E:", "menu")
+    assert stub.properties["sid"] == "auto"  # not "no": the menu keeps its choices
+    stub.properties["sid"] = 5
+    player.load_disc("F:", "longest")  # waits in the slot behind the opening
+    player._m.fire_event(
+        mpv_stub.StubEvent(mpv_stub.MpvEventID.END_FILE, mpv_stub.MpvEventEndFile.QUIT)
+    )
+    qapp.processEvents()
+    assert stub.properties["sid"] == "no"  # the non-menu target keeps the B4 rule
+
+
 def test_preparing_a_different_disc_replaces_the_prepared_one(player: MpvPlayer, qapp) -> None:
     """B1/B7 and the spec's disc-swap case: a second disc is prepared while
     the first one is open and prepared. The first is let go — it is stopped
@@ -1534,3 +1552,53 @@ def test_the_does_not_fit_log_line(player: MpvPlayer, caplog) -> None:
     assert "the prepared disc does not fit (a different target), opening again" in [
         record.getMessage() for record in caplog.records
     ]
+
+
+# --- Phase 27 (UPDATE3 Finish): the opening invariant ------------------------
+
+
+def test_nothing_calls_loadfile_stop_or_terminate_while_opening(player: MpvPlayer, qapp) -> None:
+    """UPDATE3 Finish: while a disc is opening, no path may call
+    ``loadfile``, ``stop`` or ``terminate`` — only ``shutdown`` may call
+    ``terminate``. Every public method the interface can reach is called
+    while the state is ``opening``; the stub records what reached libmpv."""
+    stub = player._m
+    player.load_disc("E:", "longest")  # the one loadfile, sent in idle
+    assert player._file_state == "opening"
+    assert stub.operations.count("loadfile:bd://longest") == 1
+    before = len(stub.operations)
+
+    # Every public method the interface can reach while the disc opens.
+    player.load_disc("F:", "menu")  # A2: waits in the slot
+    player.prepare_disc("E:", "longest")  # B1: never replaces the waiting load
+    player.stop()  # A2: replaces the waiting request, sends nothing
+    player.park()  # B6: pauses the opening, sends nothing forbidden
+    player.menu_command("menu")  # discnav may go out; stop may not
+    player.menu_command("mouse-move", 0.5, 0.5)
+    player.seek_to(10.0)
+    player.seek_by(-5.0)
+    player.chapter_step(1)
+    player.set_volume(50)
+    player.set_muted(True)
+    player.set_paused(True)
+    player.toggle_pause()
+    player.set_audio(2)
+    player.set_subtitle(4)
+    player.set_deinterlace("yes")
+    player.set_subtitle_brightness(200)
+    player.apply_quality("performance")
+    player.set_passthrough(True)
+    player.current_playlist()
+    player.video_rect()
+    player.snapshot()
+    qapp.processEvents()  # even a delivered queued request runs nothing
+
+    assert player._file_state == "opening"
+    new_operations = stub.operations[before:]
+    assert not any(op.startswith("loadfile:") for op in new_operations)
+    assert "command:stop" not in new_operations
+    assert stub.terminate_calls == 0
+
+    # shutdown is the one exception: it terminates libmpv, once.
+    player.shutdown()
+    assert stub.terminate_calls == 1

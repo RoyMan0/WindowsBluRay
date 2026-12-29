@@ -47,6 +47,36 @@ percent, optical drive model, and which discs you used.
       named after the disc's volume label; ejecting returns to "Insert a
       Blu-ray disc". No crash, no Windows disk-error dialogs.
 
+## Background preparation
+
+- [ ] Insert a disc from the optical drive and watch the home screen.
+      **Expected:** the line below the buttons shows "Getting the disc
+      ready...", then "Ready to play"; all buttons stay enabled; `app.log`
+      carries "preparing E: (longest)" and "disc prepared in N.N s". Press
+      "Play movie": playback starts at once, with no second opening, and
+      `app.log` shows "using the prepared disc". With an HDMV disc, "Disc
+      menu" starts the menu just as fast.
+- [ ] Press "Play movie", then "Back" while the disc is still opening, and
+      press Play again.
+      **Expected:** the window never freezes; Back returns to the home page
+      at once; the second Play starts the movie normally.
+- [ ] While the disc is still preparing ("Getting the disc ready..."),
+      eject it with the button on the drive. Repeat with a ready disc
+      ("Ready to play"), and repeat both states with Windows' own eject
+      (right-click the drive → Eject).
+      **Expected:** in every case the home page's line clears, no error
+      screen appears and the app stays alive; re-inserting a disc prepares
+      it again.
+- [ ] Remove a disc while it is preparing or ready, and insert a different
+      one.
+      **Expected:** the old disc is let go without an error, the new disc is
+      prepared — "Getting the disc ready...", then "Ready to play" — and
+      Play starts the new disc.
+- [ ] Close the app while a disc is still opening.
+      **Expected:** the window disappears at once and the app exits within
+      about eight seconds even if the disc's opening hangs (the shutdown
+      watchdog); no crash dialog.
+
 ## Encrypted disc without libraries
 
 - [ ] Insert a commercial (encrypted) disc while no AACS or BD+ library is
@@ -79,6 +109,10 @@ percent, optical drive model, and which discs you used.
       Esc or Backspace leaves the menu; the disc-menu cursor stays visible
       while the menu is active; the bottom bar does not cover menu buttons
       when the mouse moves.
+- [ ] With an HDMV menu active, go full screen (F or F11) and press Esc.
+      **Expected:** the first Esc leaves full screen and the menu stays
+      active; a second Esc goes back within the menu. With the menu active
+      and full screen off, Esc goes back within the menu directly.
 
 ## BD-J disc fallback
 
@@ -227,3 +261,14 @@ percent, optical drive model, and which discs you used.
       **Expected:** the player reports the failure and a plain-language error
       screen appears (or playback ends and the app returns to the home
       page); no crash; re-inserting the disc and starting again works.
+
+## Saving logs
+
+- [ ] Open Settings → About and press "Save logs...".
+      **Expected:** the save dialog suggests
+      `WindowsBluRay-logs-YYYYMMDD-HHMM.zip` on the desktop; the written ZIP
+      opens in Windows' own unzip and holds `info.txt` plus the log files;
+      `info.txt` names the app version, the Windows version, the components
+      and the settings without paths; none of the files carries the Windows
+      user name, the computer name or a home-folder path. A failed save
+      shows a plain message and never crashes.

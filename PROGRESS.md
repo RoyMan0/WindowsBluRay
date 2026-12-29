@@ -32,10 +32,102 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 24, ready discs B
 - [x] Phase 25, ready discs C
 - [x] Phase 26, ready discs D
-- [ ] Phase 27, ready discs final check
+- [x] Phase 27, ready discs final check
 
 ## Decisions
 
+- Phase 27 plan, decided up front: `UPDATE3.md` section Finish only, seven
+  items. (1) Confirm in the code that every ticked item of Parts A to D is
+  done and has a test: two parallel read-only audits (A+B, C+D), each citing
+  the implementation site and the covering test per item, followed by direct
+  spot checks of the cited test names and code sites. (2) Re-read Parts A
+  and B against `mpv_player.py`: no path may call `loadfile`, `stop` or
+  `terminate` in `opening`, except `shutdown`; the result is recorded here,
+  and a pinning test locks the rule so a future change cannot break it.
+  (3) The version becomes `0.2.0` in `pyproject.toml`,
+  `src/windowsbluray/__init__.py` and `PLAN.md` section 4. (4) Run
+  `tools/screenshots.py`; the home page gains the UPDATE3 B8 prepared-line
+  states (`Getting the disc ready...`, `Ready to play`) so the new line is
+  rendered and the geometry pass of `tests/test_visual.py` covers it at the
+  800 x 500 minimum, and the settings-about state is regenerated with the
+  Phase 26 "Save logs..." button (the PNGs on disk predate it). The PNGs are
+  verified non-blank by pixel analysis, since this session cannot view
+  images. (5) The stale parts of `PLAN.md` (sections 3, 4, 6.1, 6.5, 7.1,
+  7.4, 8.4, 8.6, 8.8, plus any other section found stale) are updated, with
+  `README.md` and `docs/WINDOWS_TESTING.md` gaining the named scenarios:
+  background opening with Play and with Disc menu; Back and Play again;
+  eject, by the button on the drive and in Windows, while a disc is being
+  prepared and when it is ready; a disc swap; closing the app while a disc
+  opens; Esc in a menu in full screen (the Phase 25 hold-over); saving the
+  logs. `UPDATE3.md` wins over `PLAN.md`, so the Finish section explicitly
+  asks for these edits; no edit reformats untouched text and `ruff` is never
+  run on `PLAN.md`. (6) `PROGRESS.md` gains the Phase 27 notes and the
+  three named "Needs Windows check" items. (7) `tools/check.py` passes;
+  the commit belongs to the runner (this session must not touch git), like
+  Phases 9, 16 and 22.
+- Phase 27 implementation notes, recorded as the work landed. (1) The audit:
+  two read-only subagent audits covered all 23 ticked `UPDATE3.md` items —
+  Parts A+B (15 items) and C+D (8 items) — each citing the implementation
+  site and the covering test per item. Every item came back OK; no test
+  contradicts the new behaviour, and the cited test names and code sites
+  were spot-checked directly. Four minor observations remained: the A2
+  `QueuedConnection` is exercised through `processEvents()` rather than
+  asserted directly; the B5 settings signature covers four settings but
+  only `hardware_decoding` is exercised as a changed one; `stop()` in idle
+  also clears an undelivered request — a deliberate, tested refinement of
+  the spec's "does nothing"; and `_begin_prepare` did not apply the menu
+  target's `sid auto` rule. The last was a real deviation from B1 ("opens
+  the disc as `load_disc` does"), so `_begin_prepare` now sets `sid` to
+  `auto` for the menu target like `_begin_load`, pinned by
+  `test_prepare_disc_menu_target_uses_auto_sid`; the other three are
+  harmless and stay as they are. (2) The opening invariant, re-read against
+  `mpv_player.py`: `loadfile` runs only in `_begin_load` and
+  `_begin_prepare`, both called only from idle branches and both setting
+  `opening` right before the call; all four `_command("stop")` sites are
+  guarded by `state == open`; `terminate` runs only in `shutdown()`;
+  `_run_pending` branches only on open and idle. The new
+  `test_nothing_calls_loadfile_stop_or_terminate_while_opening` pins it:
+  every public method is called while the state is `opening`, the stub sees
+  no `loadfile`, no `command:stop` and no `terminate`, and then
+  `shutdown()` terminates exactly once. (3) The version is `0.2.0` in
+  `pyproject.toml`, `src/windowsbluray/__init__.py` and `PLAN.md` section
+  4; no test pinned the old number. (4) Screenshots: `_home_state` gained
+  a `prepared` parameter and `build()` the `home-preparing` and
+  `home-ready` states, so the UPDATE3 B8 line is rendered and
+  geometry-checked at the 800 x 500 minimum; all 26 states at both scales
+  were regenerated — the settings-about PNG now carries the Phase 26
+  "Save logs..." button — and all 52 PNGs were verified non-blank by pixel
+  analysis. The analysis found a real tool bug: `capture()` multiplied the
+  overlay positions by the device pixel ratio although the painter on a
+  grabbed image already scales by it, so at 125 percent every overlay but
+  the top bar landed outside the image and was clipped — the video
+  screenshots had lost their bottom bar. `capture()` now passes the logical
+  positions unscaled, and
+  `test_the_tool_composites_overlays_at_125_percent` renders the tool in a
+  child process and pins the composited bottom bar; at 100 percent the
+  behaviour is unchanged. (5) Docs: `PLAN.md` sections 3 (fact 3 now names
+  the C2 fast path), 4 (`log_export.py` in the layout), 6.1
+  (`prepared_changed`, `prepare_disc`, `park`), 6.5 (the file state
+  machine, preparing and taking over, `alang`/`slang`, the quiet file),
+  7.1 (`mpv.previous.log`, the rename-then-trim order), 7.4
+  (`prepare_discs`, `last_start`), 8.4 (the prepared line), 8.5 (the C2
+  Disc-menu path — stale although the Finish list did not name it), 8.6
+  (the C3 mouse throttle) and 8.8 (the prepare checkbox, "Save logs...")
+  are updated. `README.md` gained the background opening, the no-freeze
+  promise and the log saving. `docs/WINDOWS_TESTING.md` gained "##
+  Background preparation" — background opening with Play and with Disc
+  menu, Back and Play again, eject by the drive button and in Windows
+  while preparing and when ready, a disc swap, closing the app while a
+  disc opens — the Esc-in-full-screen checkbox the Phase 25 hold-over left
+  here, and "## Saving logs";
+  `test_windows_testing_covers_the_ready_disc_scenarios` and
+  `test_readme_documents_background_opening_and_saving_logs` pin the new
+  coverage. (6) The three "Needs Windows check" items the Finish names —
+  the picture when the prepared, hidden video page is shown, the drive's
+  eject button while a disc is ready, and how long a second opening of the
+  same disc takes — already sit in the Phase 24 entry and stay open. (7)
+  `tools/check.py` passes with 1097 tests; the commit belongs to the
+  runner.
 - Phase 26 plan, decided up front: `UPDATE3.md` Part D items D1 to D5 only,
   each with a failing test first, then the fix, then the box in `UPDATE3.md`
   is ticked. Work order follows the dependencies: D3 first (the pure
@@ -1691,6 +1783,34 @@ on Windows, need the real machine; see "Needs Windows check". The
 settings-about screenshot goes stale with the new button and is
 regenerated in Phase 27's Finish list, which owns `tools/screenshots.py`.
 The commit belongs to the runner.
+
+Phase 27, ready discs final check, is complete: `.venv/bin/python
+tools/check.py` passes with 1097 tests. Two read-only audits confirmed all
+23 ticked `UPDATE3.md` items are implemented and tested — every item came
+back OK — and the one real deviation they surfaced was fixed:
+`_begin_prepare` now applies the menu target's `sid auto` rule like
+`_begin_load`, so a prepared disc opens exactly as `load_disc` does (B1),
+pinned by a new test. The opening invariant — no path calls `loadfile`,
+`stop` or `terminate` in `opening`, except `shutdown` — was re-read against
+`mpv_player.py` and is now pinned by
+`test_nothing_calls_loadfile_stop_or_terminate_while_opening`, which calls
+every public method while the state is `opening`. The version is `0.2.0`
+in `pyproject.toml`, `src/windowsbluray/__init__.py` and `PLAN.md` section
+4. The screenshots were regenerated with the new `home-preparing` and
+`home-ready` states — 26 states at both scales, every PNG verified
+non-blank by pixel analysis — and the settings-about PNG now carries the
+"Save logs..." button; the pixel analysis found and led to the fix of a
+real `capture()` bug: at 125 percent the painter's own dpr scaling plus
+the tool's extra multiplication pushed every overlay but the top bar
+outside the image, so the video screenshots had lost their bottom bar. A
+child-process test now pins the composited bottom bar at 125 percent.
+`PLAN.md` sections 3, 4, 6.1, 6.5, 7.1, 7.4, 8.4, 8.5, 8.6 and 8.8,
+`README.md` and `docs/WINDOWS_TESTING.md` carry the UPDATE3 behaviour and
+the named test scenarios, with two new pinning tests for the docs. The
+three "Needs Windows check" items the Finish names — the picture when the
+prepared, hidden video page is shown, the drive's eject button while a
+disc is ready, and the second opening's time — already sit in the Phase 24
+entry. The commit belongs to the runner.
 
 ## Known issues
 

@@ -13,6 +13,7 @@ over the video.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -264,6 +265,44 @@ def test_the_capture_composites_overlays(qtbot: QtBot, themed: None) -> None:
     # overlay's surface colour. Both come from different windows.
     assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#000000"
     assert image.pixelColor(image.width() // 2, 28).name().lower() == theme.SURFACE.lower()
+
+
+def test_the_tool_composites_overlays_at_125_percent(tmp_path: Path) -> None:
+    """Phase 27: the capture composites every overlay at 125 percent too.
+
+    The painter works in the image's logical pixels and scales by the device
+    pixel ratio itself; multiplying the overlay positions by the scale a
+    second time pushed the bottom bar below the image, where it was clipped
+    away. QT_SCALE_FACTOR must be set before the QApplication exists, so the
+    tool renders in a child process.
+    """
+    repo = Path(__file__).resolve().parents[1]
+    command = [
+        sys.executable,
+        str(repo / "tools" / "screenshots.py"),
+        "--scale",
+        "1.25",
+        "--out",
+        str(tmp_path / "shots"),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    image = QImage(str(tmp_path / "shots" / "125" / "video-controls.png"))
+    assert not image.isNull()
+    # The middle of the window is the black video surface...
+    assert image.pixelColor(image.width() // 2, image.height() // 2).name() == "#000000"
+    # ...and the bottom bar is composited over it: the bottom fifth of the
+    # image holds plenty of the surface colour, not black.
+    surface = theme.SURFACE.lower()
+    rows = range(int(image.height() * 0.80), image.height())
+    hits = sum(
+        1
+        for y in rows
+        for x in range(0, image.width(), 4)
+        if image.pixelColor(x, y).name().lower() == surface
+    )
+    sampled = len(rows) * (image.width() // 4 + 1)
+    assert hits / sampled > 0.01, "the bottom bar is missing from the 125 percent capture"
 
 
 @pytest.mark.parametrize("size", [13, 26])

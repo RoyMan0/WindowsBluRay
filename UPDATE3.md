@@ -107,10 +107,10 @@ The person who tests is not the person who reads the logs. Both logs contain the
 
 ## Finish (phase 27)
 
-- [ ] Confirm in the code that every ticked item above is done and has a test.
-- [ ] Read parts A and B once more against `mpv_player.py`: no path may call `loadfile`, `stop` or `terminate` in `opening`, except `shutdown`.
-- [ ] Set the version to `0.2.0` in `pyproject.toml`, `src/windowsbluray/__init__.py` and `PLAN.md` section 4, so that a tester can see which build is running.
-- [ ] Run `tools/screenshots.py`. The home page with the new line and the settings dialog must fit at their minimum sizes.
-- [ ] Update the parts of `PLAN.md` that are no longer true (sections 3, 4, 6.1, 6.5, 7.1, 7.4, 8.4, 8.6, 8.8), `README.md`, and `docs/WINDOWS_TESTING.md`: background opening with Play and with Disc menu; Back and Play again; eject, by the button on the drive and in Windows, while a disc is being prepared and when it is ready; a disc swap; closing the app while a disc opens; Esc in a menu in full screen; saving the logs.
-- [ ] Update `PROGRESS.md`, including "Needs Windows check": the picture appears when the prepared, hidden video page is shown; the drive's eject button works while a disc is ready; how much time a second opening of the same disc takes.
+- [x] Confirm in the code that every ticked item above is done and has a test.
+- [x] Read parts A and B once more against `mpv_player.py`: no path may call `loadfile`, `stop` or `terminate` in `opening`, except `shutdown`.
+- [x] Set the version to `0.2.0` in `pyproject.toml`, `src/windowsbluray/__init__.py` and `PLAN.md` section 4, so that a tester can see which build is running.
+- [x] Run `tools/screenshots.py`. The home page with the new line and the settings dialog must fit at their minimum sizes.
+- [x] Update the parts of `PLAN.md` that are no longer true (sections 3, 4, 6.1, 6.5, 7.1, 7.4, 8.4, 8.6, 8.8), `README.md`, and `docs/WINDOWS_TESTING.md`: background opening with Play and with Disc menu; Back and Play again; eject, by the button on the drive and in Windows, while a disc is being prepared and when it is ready; a disc swap; closing the app while a disc opens; Esc in a menu in full screen; saving the logs.
+- [x] Update `PROGRESS.md`, including "Needs Windows check": the picture appears when the prepared, hidden video page is shown; the drive's eject button works while a disc is ready; how much time a second opening of the same disc takes.
 - [ ] `tools/check.py` passes, everything is committed locally, nothing is pushed.

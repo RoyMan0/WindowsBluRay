@@ -594,10 +594,15 @@ class MpvPlayer(PlayerBase):
         self._prepared_started = self._load_started
         self._set_property("bluray-device", device)
         # UPDATE3 B1: the prepared disc opens paused; the track resets and
-        # the B5 languages follow the same rules as every loadfile.
+        # the B5 languages follow the same rules as every loadfile. The
+        # menu target keeps sid auto, exactly as _begin_load does — the
+        # prepared disc opens as load_disc does (Phase 27).
         self._set_property("pause", "yes")
         self._set_property("aid", "auto")
-        self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
+        if target == "menu":
+            self._set_property("sid", "auto")
+        else:
+            self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
         self._set_property("alang", self._settings.audio_language)
         self._set_property("slang", self._settings.subtitle_language)
         self._file_state = _FILE_OPENING

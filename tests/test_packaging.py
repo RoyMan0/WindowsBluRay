@@ -295,3 +295,41 @@ def test_windows_testing_covers_the_java_menus() -> None:
         "descriptive",
     ):
         assert phrase in text, phrase
+
+
+def test_windows_testing_covers_the_ready_disc_scenarios() -> None:
+    """UPDATE3 Finish: the checklist covers the ready-disc scenarios —
+    background opening with Play and with Disc menu, Back and Play again,
+    eject by the button on the drive and in Windows while a disc is being
+    prepared and when it is ready, a disc swap, closing the app while a
+    disc opens, Esc in a menu in full screen, and saving the logs."""
+    text = (_REPO / "docs" / "WINDOWS_TESTING.md").read_text(encoding="utf-8")
+    assert "## Background preparation" in text
+    assert "## Saving logs" in text
+    for phrase in (
+        "Getting the disc ready...",
+        "Ready to play",
+        "using the prepared disc",
+        "the button on the drive",
+        "right-click the drive",
+        "the first Esc leaves full screen",
+        "Save logs...",
+        "WindowsBluRay-logs-",
+    ):
+        assert phrase in text, phrase
+
+
+def test_readme_documents_background_opening_and_saving_logs() -> None:
+    """UPDATE3 Finish: the README says discs open in the background so Play
+    and Disc menu start at once, the setting can be turned off, the window
+    never freezes while a disc opens, and the "Save logs..." button writes
+    a ZIP with personal details removed."""
+    text = (_REPO / "README.md").read_text(encoding="utf-8")
+    for phrase in (
+        "Getting the disc ready...",
+        "Ready to play",
+        "Get discs ready in the background",
+        "never freezes",
+        "Save logs...",
+    ):
+        assert phrase in text, phrase

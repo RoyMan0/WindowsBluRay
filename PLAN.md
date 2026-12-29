@@ -57,7 +57,7 @@ These were checked in the source code of mpv 0.42 and libbluray. Follow them eve
 
 1. **mpv has disc menus now.** Version 0.42 added the `bd://menu` URL, the `discnav` command and the `disc-menu-active` property.
 2. **Two kinds of menu.** HDMV menus work with libmpv alone. BD-J (Java) menus also need a Java runtime *and* two files, `libbluray-j2se-1.5.2.jar` and `libbluray-awt-j2se-1.5.2.jar`, in the same folder, which the pinned build does not include. Without them, mpv logs a warning and plays the main title instead. The release bundles the runtime and both JARs (`UPDATE2.md` Parts C and D): the app points libbluray at them with `JAVA_HOME` and `LIBBLURAY_CP` (section 7.2) before libmpv loads, and on Windows loads `jvm.dll` first, because libbluray would otherwise look for the DLLs it needs only beside the exe and in System32.
-3. **Menus work only when playback started with `bd://menu`.** `discnav menu` does nothing after `bd://longest` or `bd://mpls/...`. To open the menu later, load `bd://menu` again.
+3. **Menus work only when playback started with `bd://menu`.** `discnav menu` does nothing after `bd://longest` or `bd://mpls/...`. When the open file already is the menu, the app sends `discnav menu` to go back to it and waits up to five seconds before loading `bd://menu` again (`UPDATE3.md` C2).
 4. **Blu-ray subtitles are images.** Their brightness is `image-subs-hdr-peak`. The option `sub-hdr-peak` affects only text subtitles. Set both from one slider. Both accept 10 to 10000 and affect HDR output only.
 5. **Embed with `wid`, not the render API.** `vo=gpu-next` and its HDR output need mpv to own its window. Do not use `MpvRenderContext`, `QOpenGLWidget` or `vo=libmpv`.
 6. **mpv disables its embedded window for input.** Mouse events go to the Qt parent widget, so Qt must forward them to disc menus using `discnav mouse-move x y` and `discnav mouse-click x y`. Coordinates run from 0 to 1 across the *video picture*, excluding black bars.
@@ -80,7 +80,7 @@ pyproject.toml            requirements.txt         requirements-dev.txt
 README.md  LICENSE  THIRD_PARTY.md  PROGRESS.md    WindowsBluRay.spec
 .github/workflows/ci.yml
 src/windowsbluray/
-  __init__.py             APP_NAME = "WindowsBluRay", __version__ = "0.1.0"
+  __init__.py             APP_NAME = "WindowsBluRay", __version__ = "0.2.0"
   __main__.py             arguments, startup, --self-test
   paths.py                every filesystem location
   settings.py             Settings dataclass, JSON load and save
@@ -90,6 +90,7 @@ src/windowsbluray/
                           libraries, sets the environment
   errors.py               mpv log lines -> friendly messages
   timefmt.py              time formatting
+  log_export.py           the redacted log ZIP for tester reports (UPDATE3 D1)
   disc/
     models.py             dataclasses
     bits.py               bounds-checked big-endian reader
@@ -229,9 +230,9 @@ A worker in a `QThread` checks every 2 seconds, using `winapi.optical_drives()` 
 
 ### 6.1 Interface (`player/base.py`)
 
-Signals: `position_changed(float)`, `duration_changed(float)`, `paused_changed(bool)`, `tracks_changed(list)`, `chapters_changed(list)`, `editions_changed(list)`, `menu_active_changed(bool)`, `video_info_changed(dict)`, `buffering_changed(bool)`, `volume_changed(int)`, `muted_changed(bool)`, `file_loaded()`, `ended()`, `failed(str)`, `log_line(str, str, str)`.
+Signals: `position_changed(float)`, `duration_changed(float)`, `paused_changed(bool)`, `tracks_changed(list)`, `chapters_changed(list)`, `editions_changed(list)`, `menu_active_changed(bool)`, `video_info_changed(dict)`, `buffering_changed(bool)`, `volume_changed(int)`, `muted_changed(bool)`, `file_loaded()`, `ended()`, `failed(str)`, `log_line(str, str, str)`, `prepared_changed(str)` — `"opening"`, `"ready"` or `""` while a disc is prepared in the background (`UPDATE3.md` B8); it is the one signal sent while a replaced or prepared file is quiet.
 
-Methods: `attach(window_id)`, `load_disc(device, target, start)`, `stop()`, `set_paused(bool)`, `toggle_pause()`, `seek_to(seconds)`, `seek_by(seconds)`, `chapter_step(n)`, `set_audio(id)`, `set_subtitle(id | None)`, `set_volume(0..100)`, `set_muted(bool)`, `set_deinterlace("auto" | "yes" | "no")`, `set_subtitle_brightness(nits)`, `apply_quality(preset)`, `set_passthrough(bool)`, `menu_command(action, x=None, y=None)`, `video_rect() -> (x, y, w, h)`, `current_playlist() -> int | None`, `snapshot() -> dict`, `shutdown()`.
+Methods: `attach(window_id)`, `load_disc(device, target, start)`, `prepare_disc(device, target)` (opens the disc paused and quietly, in the background — `UPDATE3.md` B1), `stop()`, `park()` (leaves the playback screen with the disc open — `UPDATE3.md` B6), `set_paused(bool)`, `toggle_pause()`, `seek_to(seconds)`, `seek_by(seconds)`, `chapter_step(n)`, `set_audio(id)`, `set_subtitle(id | None)`, `set_volume(0..100)`, `set_muted(bool)`, `set_deinterlace("auto" | "yes" | "no")`, `set_subtitle_brightness(nits)`, `apply_quality(preset)`, `set_passthrough(bool)`, `menu_command(action, x=None, y=None)`, `video_rect() -> (x, y, w, h)`, `current_playlist() -> int | None`, `snapshot() -> dict`, `shutdown()`.
 
 `target` is `"menu"`, `"longest"` or `"mpls/00800"` (five digits).
 
@@ -309,16 +310,19 @@ class MpvPlayer(PlayerBase):
         # observe properties and end-file / file-loaded events here
 
     def load_disc(self, device, target, start=0.0):
-        self._m._set_property("bluray-device", device)
-        options = {"start": f"{start:.3f}"} if start > 0 else {}
-        self._m.loadfile(f"bd://{target}", "replace", **options)
+        # UPDATE3 A1/A2: the file state machine decides when the loadfile
+        # runs (only in idle), what waits in the one slot, and when stop
+        # is sent (only in open). See the bullets below.
+        ...
 ```
 
+- **The file has a state machine** (`UPDATE3.md` A1, A2, A4): a private state with four values — `idle`, `opening`, `open`, `closing`. `loadfile` is called only in `idle`, and it sets `opening`; `FILE_LOADED` sets `open`; `END_FILE`, for any reason, sets `idle`; `stop` is sent to mpv only in `open`, and it sets `closing`. A request that cannot run now waits in a single slot — a newer one replaces it — and runs on the UI thread through a queued signal, because mpv events arrive on another thread. In `closing` no mpv call happens: `_set_property` stores the value and the last per name wins, `_command` does nothing and `_get` returns `None`; the stored values apply when the state becomes `idle`.
 - Observe: `time-pos`, `duration`, `pause`, `track-list`, `chapter-list`, `chapter`, `edition-list`, `current-edition`, `disc-menu-active`, `video-params`, `video-target-params`, `hwdec-current`, `frame-drop-count`, `container-fps`, `paused-for-cache`, `volume`, `mute`. Every one can be `None`; handle that. The last two feed the playback info panel of section 8.7.
-- Before every `loadfile`, set `pause` to `no` and `aid` to `auto`. For the target `menu`, also set `sid` to `auto`, or mpv stops following the audio and subtitle choices made in the disc's own menu (`UPDATE2.md` A1). Other targets keep `sid` on the subtitle setting. Mute is deliberately not reset: mpv stays muted between titles.
+- Before every `loadfile`, set `pause` to `no` and `aid` to `auto`. For the target `menu`, also set `sid` to `auto`, or mpv stops following the audio and subtitle choices made in the disc's own menu (`UPDATE2.md` A1). Other targets keep `sid` on the subtitle setting. Mute is deliberately not reset: mpv stays muted between titles. Before every `loadfile`, also set `alang` and `slang` from the settings, because the player is created before the first Play now and a language changed on the home page must still count (`UPDATE3.md` B5).
+- **Preparing and taking over** (`UPDATE3.md` B1 to B3, B6): `prepare_disc(device, target)` opens the disc the way `load_disc` does, but paused and quietly, and remembers the session — device, target and the settings B5 compares. `load_disc` takes over a prepared disc — no second opening — when the device matches (case and trailing slash ignored), those settings have not changed, and the target fits; otherwise it stops and opens again. `park()` leaves the playback screen with the disc open and paused, so the next press takes it over; after the movie has ended, nothing is prepared again.
 - Limit `position_changed` to 5 per second.
 - **Editions are Blu-ray titles.** Each label looks like `title: 3 (01:52:10) (00800.mpls)`, sometimes with a name after it. Extract the playlist with `\((\d{5})\.mpls\)` and the duration from the first parentheses. A final edition named `Disc Menu` may exist. `current_playlist()` uses this mapping. For an ISO, this is also where the title list comes from.
-- End of file: reason `eof` emits `ended`; `error` emits `failed` with a message from `errors.py`; `stop` and `redirect` emit nothing. Read the constants from python-mpv.
+- End of file: reason `eof` emits `ended`; `error` emits `failed` with a message from `errors.py`; `stop` and `redirect` emit nothing. Read the constants from python-mpv. A file that was replaced — `_quiet` (`UPDATE3.md` A3) — emits no public signal at all, `log_line` and `failed` included, and its error is logged as a warning without a path.
 - `failed` messages use the last 50 warning and error log lines, collected since the last `load_disc`.
 - `video_rect()`: from `osd-dimensions`, `(ml, mt, w - ml - mr, h - mt - mb)` in physical pixels.
 - `shutdown()` runs on the UI thread, at most once, and never inside a callback.
@@ -353,9 +357,9 @@ Notices that are not errors: `uses BD-J menus` shows the notice "Menu needs Java
 
 - `app_dir()`: the folder of `sys.executable` when frozen, otherwise the repository root.
 - `data_dir()`: `%LOCALAPPDATA%\WindowsBluRay`. On other systems, `$XDG_DATA_HOME/WindowsBluRay`, falling back to `~/.local/share`. Create it when first used.
-- Inside it: `settings.json`, `resume.json`, `logs/app.log`, `logs/mpv.log`, `libs/`.
+- Inside it: `settings.json`, `resume.json`, `logs/app.log`, `logs/mpv.log`, `logs/mpv.previous.log` (the last run's mpv log, `UPDATE3.md` D4), `libs/`.
 - `WINDOWSBLURAY_DATA_DIR` overrides it. Tests always set it to a temporary folder.
-- When starting, delete a log larger than 5 MB.
+- When starting, rename `mpv.log` to `mpv.previous.log`, replacing an older one, then delete a log larger than 5 MB. After the rename the limit applies to `app.log` only, so the previous mpv log survives whole; a failed rename is logged and ignored (`UPDATE3.md` D4). `--self-test` renames nothing.
 
 ### 7.2 `runtime.py`
 
@@ -386,7 +390,7 @@ Set `argtypes` and `restype` on every function; without them, handles are cut sh
 
 ### 7.4 `settings.py` and `resume.py`
 
-Settings and defaults: `quality="auto"`, `hardware_decoding=True`, `passthrough=False`, `deinterlace="auto"`, `subtitle_brightness=150`, `volume=100`, `audio_language=""`, `subtitle_language=""`, `subtitles_on=False`, `start_with_menu=False`, `resume_enabled=True`, `key_file=""`, `hdr_hint_shown=False`, `window_geometry=""`. Java is bundled with the release, so there are no `java_home` or `bdj_jar` settings any more (`UPDATE2.md` D2); an old `settings.json` that carries them still loads, and the keys are ignored.
+Settings and defaults: `quality="auto"`, `hardware_decoding=True`, `passthrough=False`, `deinterlace="auto"`, `subtitle_brightness=150`, `volume=100`, `audio_language=""`, `subtitle_language=""`, `subtitles_on=False`, `start_with_menu=False`, `prepare_discs=True`, `last_start="movie"`, `resume_enabled=True`, `key_file=""`, `hdr_hint_shown=False`, `window_geometry=""`. Java is bundled with the release, so there are no `java_home` or `bdj_jar` settings any more (`UPDATE2.md` D2); an old `settings.json` that carries them still loads, and the keys are ignored. `prepare_discs` is the "Get discs ready in the background" checkbox (`UPDATE3.md` B9); `last_start` is what the user is expected to press next — `"movie"` for Play, Resume and Start over, `"menu"` for Disc menu on the home page (B4).
 
 - Write to a temporary file, then `os.replace`.
 - Ignore unknown keys. Replace invalid values with defaults, field by field.
@@ -445,6 +449,7 @@ Font `Segoe UI Variable`, then `Segoe UI`, then the system font. Sizes: 28 disc 
 - "All titles" expands a list: duration, resolution, audio summary, chapter count and playlist number. Double-click or Enter plays. A "Show short titles" checkbox turns on `show_all`.
 - With several discs, show a small drive picker at the top.
 - A settings icon at the top right.
+- **Background preparation** (`UPDATE3.md` B8): when a drive disc opens in the background, a secondary line below the buttons shows `Getting the disc ready...` while it opens and `Ready to play` when it is ready. The line keeps its height when empty, so nothing jumps, and all buttons stay enabled. The setting is "Get discs ready in the background" on the Playback tab (B9); off means the disc opens only when a button is pressed.
 
 ### 8.5 Controls
 
@@ -455,7 +460,7 @@ Font `Segoe UI Variable`, then `Segoe UI`, then the system font. Sizes: 28 disc 
 - **More**: Disc menu, All titles, Deinterlace (Auto, On, Off), Quality (Auto, Quality, Performance), the subtitle brightness slider (50 to 1000 nits) under a "Subtitle brightness (HDR)" header, Playback info, Settings. `UPDATE2.md` A6 moved the slider here from the subtitle popup, because the owner did not expect it there; the row is built exactly like a track row so it keeps the popup's background.
 - **Toast**: when a key or a popup changes an audio or subtitle track, a small toast at the top centre shows what changed — `Audio: English · Dolby TrueHD · 7.1` or `Subtitles: Off` — for two seconds, taking no focus and letting mouse clicks through (`UPDATE2.md` A4).
 - **Opening a disc**: from `load_disc` until the file loads, playback fails or the screen is left, the message overlay shows "Opening the disc" / "This can take up to a minute." — but only after 0.5 s, so a fast load never flashes it. After 5 s the elapsed seconds are appended ("12 s") and kept current. A "Back" button returns to the home page; an error or a notice replaces the message (`UPDATE2.md` B1).
-- "Disc menu" during playback saves the position, then loads `bd://menu`.
+- "Disc menu" during playback saves the position first. When the current playback started with `menu` and its file has loaded, the app sends `discnav menu` to go back to the menu without opening the disc again; when no menu is active after five seconds and the playlist did not change, it loads `bd://menu` as before (`UPDATE3.md` C2).
 
 ### 8.6 Keys (`keymap.py`)
 
@@ -479,7 +484,7 @@ Font `Segoe UI Variable`, then `Segoe UI`, then the system font. Sizes: 28 disc 
 | P | menu `popup` | menu `popup` |
 | F1 to F4 | nothing | remote `red`, `green`, `yellow`, `blue` (`UPDATE2.md` D4; Java menus often use them) |
 
-A single click on the video toggles pause, delayed by `doubleClickInterval()` so a double-click does not also pause. In a menu, moves and clicks are forwarded instead, using a pure function `menu_point(pos, dpr, video_rect)` that returns `None` outside the picture.
+A single click on the video toggles pause, delayed by `doubleClickInterval()` so a double-click does not also pause. In a menu, moves and clicks are forwarded instead, using a pure function `menu_point(pos, dpr, video_rect)` that returns `None` outside the picture. While a menu is active, at most one `mouse-move` per 30 ms is forwarded (`UPDATE3.md` C3): the first move of a quiet window goes at once, further moves replace one pending position that a timer sends, so the last position always arrives; a click first sends a waiting move, then the click; a waiting move is dropped when the menu closes.
 
 ### 8.7 Playback info (`stats.py`)
 
@@ -491,10 +496,10 @@ Refresh once per second while visible: source resolution and codec, output size,
 
 ### 8.8 Settings dialog
 
-- **Playback**: quality, hardware decoding (applies after restart), deinterlacing, remember position, start with disc menu.
+- **Playback**: quality, hardware decoding (applies after restart), deinterlacing, remember position, start with disc menu, get discs ready in the background (`UPDATE3.md` B9).
 - **Audio and subtitles**: preferred languages, passthrough with a one-sentence explanation, subtitles on by default, subtitle brightness.
 - **Disc support**: one status row per component from `runtime.status()`, including the single "Java menus" row; a file picker for the key file only — the Java folder and BD-J jar are bundled with the release now (`UPDATE2.md` D2); an "Open library folder" button for `data_dir()/libs`. Text: "Some discs need extra libraries that this app does not include. You are responsible for following the laws where you live." State that changes apply after a restart.
-- **About**: version, GPL notice, third-party licenses, "Open log folder".
+- **About**: version, GPL notice, third-party licenses, "Open log folder", and "Save logs..." which writes a ZIP of the logs with personal details removed, ready to send as a report (`UPDATE3.md` D1).
 
 ---
 
