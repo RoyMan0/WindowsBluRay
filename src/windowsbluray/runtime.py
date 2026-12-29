@@ -42,6 +42,9 @@ _jvm_dll: object | None = None  # UPDATE2 D1: keep jvm.dll alive
 _dll_directories: list[object] = []  # UPDATE2 D1: keep the directory handles
 _java_ready: bool = False  # UPDATE2 D1: the result of the last prepare()
 _java_error: str = ""  # why Java is not usable, when the files are there
+# UPDATE3 D5: loading jvm.dll failed — the recorded error can carry a path,
+# so the session line uses this flag and names the reason instead.
+_java_load_failed: bool = False
 
 
 class RuntimeMissing(Exception):
@@ -135,12 +138,13 @@ def _load_jvm(java: Path) -> bool:
     load fails: Java is then not usable, but playback without Java menus
     still works.
     """
-    global _jvm_dll, _java_error
+    global _jvm_dll, _java_error, _java_load_failed
     try:
         _dll_directories.append(os.add_dll_directory(str(java / "bin")))
         _jvm_dll = ctypes.WinDLL(str(java / _JVM_RELATIVE), winmode=_WINMODE)
     except OSError as exc:
         _java_error = str(exc)
+        _java_load_failed = True
         return False
     return True
 
@@ -153,9 +157,10 @@ def _setup_java() -> None:
     missing, when a path cannot be made ASCII, or when loading ``jvm.dll``
     fails on Windows; playback without Java menus still works then.
     """
-    global _java_ready, _java_error
+    global _java_ready, _java_error, _java_load_failed
     _java_ready = False
     _java_error = ""
+    _java_load_failed = False
     found = _find_java()
     if found is None:
         return
@@ -191,6 +196,25 @@ def java_ready() -> bool:
     ``java/`` and ``bdj/`` pair.
     """
     return _java_ready
+
+
+def java_not_ready_reason() -> str:
+    """Why the bundled Java for disc menus is not usable — without paths.
+
+    UPDATE3 D5: the session line "Java menus not ready: <reason>" needs a
+    reason that never carries a path. Empty when Java is ready. The
+    recorded load error can name a DLL path, so a ``jvm.dll`` load failure
+    is reported by the flag, not by the error text.
+    """
+    if _java_ready:
+        return ""
+    if _find_java() is None:
+        return "the bundled Java files are missing"
+    if _java_load_failed:
+        return "jvm.dll could not be loaded"
+    if _java_error:
+        return _java_error
+    return "Java could not start"
 
 
 def java_files_found() -> bool:

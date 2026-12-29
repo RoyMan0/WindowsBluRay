@@ -68,6 +68,12 @@ def mpv_log() -> Path:
     return logs_dir() / "mpv.log"
 
 
+def mpv_previous_log() -> Path:
+    """The log of the last run, kept by UPDATE3 D4: mpv empties ``mpv.log``
+    at every start, so it is renamed here before a new run empties it."""
+    return logs_dir() / "mpv.previous.log"
+
+
 def libs_dir() -> Path:
     path = data_dir() / "libs"
     path.mkdir(parents=True, exist_ok=True)

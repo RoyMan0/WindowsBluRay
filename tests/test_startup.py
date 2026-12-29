@@ -8,6 +8,7 @@ libmpv is absent, which ``main`` turns into exit code 1 and a dialog.
 from __future__ import annotations
 
 import logging
+import platform
 import sys
 from pathlib import Path
 
@@ -118,13 +119,66 @@ def test_configure_logging_writes_utf8_to_the_app_log() -> None:
 
 
 def test_configure_logging_trims_oversized_logs() -> None:
-    """C1: startup deletes a log larger than 5 MB before writing."""
+    """C1: startup deletes a log larger than 5 MB before writing. UPDATE3
+    D4 renamed the oversized mpv.log to mpv.previous.log before the limit
+    ran, so it is gone from logs/ either way."""
     oversized = paths.MAX_LOG_BYTES + 1
     (paths.logs_dir() / "mpv.log").write_bytes(b"x" * oversized)
     (paths.logs_dir() / "app.log").write_bytes(b"x" * oversized)
     entry.configure_logging()
-    assert not (paths.logs_dir() / "mpv.log").exists()  # trimmed, mpv never opens it here
+    assert not (paths.logs_dir() / "mpv.log").exists()  # renamed by D4 first
     assert paths.app_log().stat().st_size == 0  # trimmed, then recreated empty
+
+
+# --- Phase 26, UPDATE3 D4: the log of the last run ---------------------------
+
+
+def test_configure_logging_keeps_the_last_mpv_log() -> None:
+    """D4: mpv empties mpv.log at every start, so the crash log would be
+    lost. configure_logging renames it to mpv.previous.log, replacing an
+    older one, before mpv exists."""
+    logs = paths.logs_dir()
+    (logs / "mpv.log").write_text("crash log", encoding="utf-8")
+    (logs / "mpv.previous.log").write_text("older", encoding="utf-8")
+    entry.configure_logging()
+    assert not (logs / "mpv.log").exists()
+    assert (logs / "mpv.previous.log").read_text(encoding="utf-8") == "crash log"
+
+
+def test_the_size_limit_applies_to_app_log_only_after_the_rename() -> None:
+    """D4: the rename runs first and the size limit is not applied to
+    mpv.previous.log — an oversized previous log survives at its size."""
+    oversized = paths.MAX_LOG_BYTES + 1
+    (paths.logs_dir() / "mpv.log").write_bytes(b"x" * oversized)
+    (paths.logs_dir() / "app.log").write_bytes(b"x" * oversized)
+    entry.configure_logging()
+    assert (paths.logs_dir() / "mpv.previous.log").stat().st_size == oversized
+    assert paths.app_log().stat().st_size == 0
+
+
+def test_a_failed_rename_is_logged_and_ignored(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D4: a rename that cannot happen is logged and does not stop the
+    startup — the app log is still opened."""
+    (paths.logs_dir() / "mpv.log").write_text("crash log", encoding="utf-8")
+
+    def blocked(_src, _dst):  # a rename that always fails
+        raise OSError("the file is locked")
+
+    monkeypatch.setattr(Path, "rename", blocked)
+    with caplog.at_level(logging.WARNING, logger="windowsbluray.__main__"):
+        entry.configure_logging()  # must not raise
+    assert paths.app_log().exists()
+    assert any("mpv" in record.getMessage() for record in caplog.records)
+    assert (paths.logs_dir() / "mpv.log").read_text(encoding="utf-8") == "crash log"
+
+
+def test_configure_logging_renames_nothing_without_an_mpv_log() -> None:
+    """D4: with no mpv.log there is nothing to rename and no empty
+    mpv.previous.log appears."""
+    entry.configure_logging()
+    assert not (paths.logs_dir() / "mpv.previous.log").exists()
 
 
 def test_configure_logging_twice_does_not_duplicate_lines() -> None:
@@ -163,3 +217,67 @@ def test_startup_suppresses_the_disk_dialogs(qtbot: QtBot, monkeypatch: pytest.M
     monkeypatch.setattr(entry, "_show_dialog", lambda message: None)
     assert entry.main([]) == 1
     assert calls == [True]
+
+
+# --- Phase 26, UPDATE3 D5: the session lines in app.log ---------------------
+
+
+class _StubApp:
+    """A QApplication stand-in: the event loop must not run in a test."""
+
+    def exec(self) -> int:  # noqa: A003 - the name is the one run_ui calls
+        return 0
+
+
+class _StubWindow:
+    """A MainWindow stand-in for the startup lines."""
+
+    def start(self) -> None:
+        pass
+
+    def show(self) -> None:
+        pass
+
+    def shutdown(self) -> None:
+        pass
+
+
+def _stub_run_ui(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_ui without a real window, a real event loop or real dialogs."""
+    monkeypatch.setattr(entry, "_create_window", lambda args, settings: (_StubApp(), _StubWindow()))
+    monkeypatch.setattr(winapi, "suppress_disk_dialogs", lambda: None)
+
+
+def test_run_ui_starts_the_session_with_the_versions(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: the first session line names the app version and the Windows
+    version, without paths."""
+    _stub_run_ui(monkeypatch)
+    monkeypatch.setattr(runtime, "java_ready", lambda: True)
+    with caplog.at_level(logging.INFO, logger="windowsbluray.__main__"):
+        assert entry.run_ui([], Settings()) == 0
+    lines = [record.getMessage() for record in caplog.records]
+    assert any(line.startswith(f"{entry.APP_NAME} {entry.__version__}") for line in lines)
+    assert any(platform.platform() in line for line in lines)
+    assert any(line == "Java menus ready" for line in lines)
+
+
+def test_run_ui_logs_why_the_java_menus_are_not_ready(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: when the Java menus are not ready, the session names the
+    reason — without a path."""
+    _stub_run_ui(monkeypatch)
+    monkeypatch.setattr(runtime, "java_ready", lambda: False)
+    monkeypatch.setattr(
+        runtime, "java_not_ready_reason", lambda: "the bundled Java files are missing"
+    )
+    with caplog.at_level(logging.INFO, logger="windowsbluray.__main__"):
+        entry.run_ui([], Settings())
+    assert any(
+        "Java menus not ready: the bundled Java files are missing" in record.getMessage()
+        for record in caplog.records
+    )

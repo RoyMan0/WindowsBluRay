@@ -94,16 +94,16 @@ Tests must cover each button in each state (nothing prepared, opening, ready, pa
 
 The person who tests is not the person who reads the logs. Both logs contain the Windows user name.
 
-- [ ] **D1. A "Save logs..." button** on the About tab, next to "Open log folder". It asks where to save, with the suggestion `WindowsBluRay-logs-YYYYMMDD-HHMM.zip` on the desktop, and writes a ZIP. A failure shows a plain message and never crashes. The work is in a new file `src/windowsbluray/log_export.py`, without Qt.
-- [ ] **D2. Contents.** `app.log`, `mpv.log`, `mpv.previous.log` if present, and `info.txt` with: app version, Windows version, the names from `runtime.status()` with found, not found or "could not be loaded" but without paths, whether `libmmbd64.dll` is beside the exe or in the `libs` folder (its presence only), and the settings except `key_file` and `window_geometry`. Read the logs while they are in use; a missing or locked one is named in `info.txt`.
-- [ ] **D3. Remove personal details** with a pure function `redact(text, user, computer, home)`. Tests use invented names only.
+- [x] **D1. A "Save logs..." button** on the About tab, next to "Open log folder". It asks where to save, with the suggestion `WindowsBluRay-logs-YYYYMMDD-HHMM.zip` on the desktop, and writes a ZIP. A failure shows a plain message and never crashes. The work is in a new file `src/windowsbluray/log_export.py`, without Qt.
+- [x] **D2. Contents.** `app.log`, `mpv.log`, `mpv.previous.log` if present, and `info.txt` with: app version, Windows version, the names from `runtime.status()` with found, not found or "could not be loaded" but without paths, whether `libmmbd64.dll` is beside the exe or in the `libs` folder (its presence only), and the settings except `key_file` and `window_geometry`. Read the logs while they are in use; a missing or locked one is named in `info.txt`.
+- [x] **D3. Remove personal details** with a pure function `redact(text, user, computer, home)`. Tests use invented names only.
   - Replace the home folder with `[home]`, ignoring case, with `\`, `\\` and `/` as separators.
   - Replace the user name and the computer name with `[user]` and `[computer]`, ignoring case, only as whole words and only when they have at least 3 characters.
   - Replace the folder name that follows `Users` in any Windows path with `[user]`, also when it is not the current user or has spaces. `tools/check_public.py` rejects such paths in any file, so tests build them from parts.
   - Replace the drive number in `id=7F00AA11BB22` (8 or more hexadecimal digits) with `id=[drive]`.
   - File names in the ZIP and `info.txt` contain no user name either.
-- [ ] **D4. Keep the log of the last run.** mpv empties `mpv.log` at every start, so the log of a crash is lost when the user starts the app again. In `configure_logging`, before mpv exists, rename `mpv.log` to `mpv.previous.log` and replace an older one. An error is logged and ignored. Apply the size limit after the rename to `app.log` only. `--self-test` renames nothing.
-- [ ] **D5. Log the session** at INFO in `app.log`, without paths: app version and Windows version at start; Java menus ready, or the reason why not; disc found and disc removed, with the drive letter; what the user started (movie, resume, start over, menu, title number); disc menu active and not active; back to the home page; errors shown, with their title.
+- [x] **D4. Keep the log of the last run.** mpv empties `mpv.log` at every start, so the log of a crash is lost when the user starts the app again. In `configure_logging`, before mpv exists, rename `mpv.log` to `mpv.previous.log` and replace an older one. An error is logged and ignored. Apply the size limit after the rename to `app.log` only. `--self-test` renames nothing.
+- [x] **D5. Log the session** at INFO in `app.log`, without paths: app version and Windows version at start; Java menus ready, or the reason why not; disc found and disc removed, with the drive letter; what the user started (movie, resume, start over, menu, title number); disc menu active and not active; back to the home page; errors shown, with their title.
 
 ## Finish (phase 27)
 

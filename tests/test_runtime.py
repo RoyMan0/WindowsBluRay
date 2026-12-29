@@ -40,6 +40,7 @@ def clean_java_state(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(runtime, "_java_ready", False)
     monkeypatch.setattr(runtime, "_java_error", "")
+    monkeypatch.setattr(runtime, "_java_load_failed", False)
     monkeypatch.setattr(runtime, "_jvm_dll", None)
     monkeypatch.setattr(runtime, "_dll_directories", [])
     monkeypatch.setattr(runtime, "_load_errors", {})
@@ -308,6 +309,54 @@ def test_failed_jvm_load_leaves_playback_working(
     rows = {row.name: row for row in status(Settings())}
     assert rows["Java menus"].found is True
     assert "could not be loaded" in rows["Java menus"].error
+
+
+# --- Phase 26, UPDATE3 D5: the reason Java is not ready, without paths ------
+
+
+def test_java_not_ready_reason_when_files_missing(app_dir: Path) -> None:
+    """D5: the session line names the reason — the files missing."""
+    assert runtime.java_not_ready_reason() == "the bundled Java files are missing"
+
+
+def test_java_not_ready_reason_when_jvm_dll_fails(
+    app_dir: Path, java_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D5: the recorded load error can carry a path; the reason never does."""
+    java, _bdj = java_tree
+    _fake_windows(monkeypatch, app_dir)
+
+    def boom(path: str, **kwargs: object) -> object:
+        raise OSError(f"the module was not found: {java}")
+
+    monkeypatch.setattr(os, "add_dll_directory", lambda path: object(), raising=False)
+    monkeypatch.setattr(runtime.ctypes, "WinDLL", boom, raising=False)
+    prepare(Settings())  # must not raise
+    assert runtime.java_not_ready_reason() == "jvm.dll could not be loaded"
+
+
+def test_java_not_ready_reason_keeps_a_path_free_error(
+    app_dir: Path, java_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D5: a recorded error that carries no path is the reason itself."""
+    monkeypatch.setattr(runtime, "_java_error", runtime._JAVA_NON_ASCII)
+    assert runtime.java_not_ready_reason() == runtime._JAVA_NON_ASCII
+
+
+def test_java_not_ready_reason_falls_back_without_an_error(
+    app_dir: Path, java_tree: tuple[Path, Path]
+) -> None:
+    """D5: the files are there and nothing was recorded — the fallback."""
+    assert runtime.java_not_ready_reason() == "Java could not start"
+
+
+def test_java_not_ready_reason_is_empty_when_ready(
+    app_dir: Path, java_tree: tuple[Path, Path]
+) -> None:
+    (app_dir / runtime._libmpv_names()[0]).write_bytes(b"")
+    prepare(Settings())
+    assert runtime.java_ready() is True
+    assert runtime.java_not_ready_reason() == ""
 
 
 # --- status ------------------------------------------------------------------

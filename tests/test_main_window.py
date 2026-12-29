@@ -2071,3 +2071,153 @@ def test_the_parked_disc_keeps_every_button_enabled(qtbot: QtBot, tmp_path: Path
         win._home._start_over_button,
     ):
         assert button.isEnabled()
+
+
+# --- Phase 26, UPDATE3 D5: the session lines in app.log --------------------
+
+
+def _session_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records]
+
+
+def test_a_found_disc_is_logged_by_its_drive_letter(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: a found disc is named by its drive letter, never a full path."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        mon.disc_ready.emit(make_drive_disc(device="E:\\"))
+    assert any("disc found: E:" in line for line in _session_lines(caplog))
+
+
+def test_a_found_folder_is_logged_by_its_last_name(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        mon.disc_ready.emit(make_disc(device="/disc"))
+    assert any("disc found: disc" in line for line in _session_lines(caplog))
+
+
+def test_a_removed_disc_is_logged_by_its_drive_letter(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        mon.disc_removed.emit("E:\\")
+    assert any("disc removed: E:" in line for line in _session_lines(caplog))
+
+
+def test_playing_a_movie_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: the session names what the user started."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_play()
+    assert any("started: movie" in line for line in _session_lines(caplog))
+
+
+def test_resuming_a_movie_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    resume = ResumeStore(tmp_path / "resume.json")
+    resume.record("abc123", 800, 3735.0, 8040.0, "Test")
+    win, player, mon = make_window(qtbot, tmp_path, resume=resume)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_play()
+    assert any("started: resume" in line for line in _session_lines(caplog))
+
+
+def test_starting_over_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_start_over()
+    assert any("started: start over" in line for line in _session_lines(caplog))
+
+
+def test_starting_the_disc_menu_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_menu()
+    assert any("started: menu" in line for line in _session_lines(caplog))
+
+
+def test_starting_a_title_is_logged_with_its_number(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_title(make_title(playlist=801))
+    assert any("started: title 00801" in line for line in _session_lines(caplog))
+
+
+def test_the_disc_menu_during_play_is_logged_as_a_menu_start(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._on_disc_menu_during_play()
+    assert any("started: menu" in line for line in _session_lines(caplog))
+
+
+def test_the_menu_active_change_is_logged_and_still_reaches_the_page(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: the session records the disc menu becoming active and not
+    active; the video page still learns about it."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        player.menu_active_changed.emit(True)
+        assert win._video._menu_active is True
+        player.menu_active_changed.emit(False)
+        assert win._video._menu_active is False
+    lines = _session_lines(caplog)
+    assert any("disc menu active" in line for line in lines)
+    assert any("disc menu not active" in line for line in lines)
+
+
+def test_going_back_to_the_home_page_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._go_home()
+    assert any("back to the home page" in line for line in _session_lines(caplog))
+
+
+def test_no_home_line_when_the_page_was_already_home(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        win._go_home()  # the guard returns before anything happens
+    assert not any("back to the home page" in line for line in _session_lines(caplog))
+
+
+def test_a_shown_error_is_logged_with_its_title(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5: the session names the error the user sees — its title, and the
+    full message never carries a path into the log line."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        player.fail("This disc is encrypted. Playing it needs an AACS library.")
+    assert any("error shown: This disc is encrypted" in line for line in _session_lines(caplog))

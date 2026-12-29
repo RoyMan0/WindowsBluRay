@@ -85,6 +85,19 @@ def test_self_test_equals_form_writes_the_report(
     assert report.exists()
 
 
+def test_self_test_renames_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """UPDATE3 D4: ``--self-test`` renames nothing — ``mpv.log`` stays
+    where it is and no ``mpv.previous.log`` appears."""
+    logs = paths.logs_dir()
+    (logs / "mpv.log").write_text("keep me", encoding="utf-8")
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    install_playing_stub(monkeypatch)
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 0
+    assert (logs / "mpv.log").read_text(encoding="utf-8") == "keep me"
+    assert not (logs / "mpv.previous.log").exists()
+
+
 def test_self_test_playback_fails_without_an_end_file_event(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,6 +8,8 @@ and ``QDesktopServices``; the Disc support rows come from a stubbed
 
 from __future__ import annotations
 
+import re
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -262,6 +264,80 @@ def test_open_log_folder_and_library_folder_buttons_exist(dialog: SettingsDialog
     labels = [button.text() for button in dialog.findChildren(QPushButton)]
     assert "Open log folder" in labels
     assert "Open library folder" in labels
+
+
+# --- Phase 26, UPDATE3 D1: the "Save logs..." button -------------------------
+
+
+def _save_logs_button(dialog: SettingsDialog) -> QPushButton:
+    return next(b for b in dialog.findChildren(QPushButton) if b.text() == "Save logs...")
+
+
+def test_about_tab_has_a_save_logs_button_next_to_open_log_folder(
+    dialog: SettingsDialog, qtbot: QtBot
+) -> None:
+    page = _shown_page(dialog, 3)
+    buttons = {button.text(): button for button in page.findChildren(QPushButton)}
+    assert "Save logs..." in buttons
+    open_button = buttons["Open log folder"]
+    save_button = buttons["Save logs..."]
+    # Next to it: the same row, to its right.
+    assert save_button.y() == open_button.y()
+    assert save_button.x() > open_button.x()
+
+
+def test_save_logs_suggests_a_desktop_zip_and_writes_it(
+    dialog: SettingsDialog,
+    qtbot: QtBot,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QStandardPaths
+
+    desktop = tmp_path / "Desktop"
+    desktop.mkdir()
+    monkeypatch.setattr(QStandardPaths, "writableLocation", staticmethod(lambda _loc: str(desktop)))
+    target = tmp_path / "report.zip"
+    suggestions: list[str] = []
+
+    def fake_save(_parent, _title, suggestion, _filter):
+        suggestions.append(suggestion)
+        return str(target), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(fake_save))
+    _save_logs_button(dialog).click()
+    assert len(suggestions) == 1
+    suggested = Path(suggestions[0])
+    assert suggested.parent == desktop
+    assert re.fullmatch(r"WindowsBluRay-logs-\d{8}-\d{4}\.zip", suggested.name)
+    assert target.exists()  # the ZIP was written
+    with zipfile.ZipFile(target) as archive:
+        assert "info.txt" in archive.namelist()
+
+
+def test_a_cancelled_save_writes_nothing(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: ("", "")))
+    _save_logs_button(dialog).click()  # no exception, no dialog
+
+
+def test_a_failed_save_shows_a_plain_message(
+    dialog: SettingsDialog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    def fake_save(_parent, _title, _suggestion, _filter):
+        return str(tmp_path / "missing" / "out.zip"), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(fake_save))
+    shown: list[tuple] = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *args: shown.append(args)))
+    _save_logs_button(dialog).click()
+    assert len(shown) == 1
+    message = shown[0][2]
+    assert message  # a plain message, and it never carries the target path
+    assert str(tmp_path) not in message
 
 
 # --- Phase 15, FIXES E8: column alignment and the key file row -------------

@@ -11,6 +11,7 @@ cleanly where libmpv is missing.
 from __future__ import annotations
 
 import logging
+import platform
 import re
 import sys
 from collections.abc import Callable
@@ -102,16 +103,38 @@ def _request_end_file(m: Any) -> None:
     request(handle, mpv_module.MpvEventID.END_FILE, 1)
 
 
+def _keep_last_mpv_log() -> None:
+    """UPDATE3 D4: keep the log of the last run.
+
+    mpv empties ``mpv.log`` at every start, so the log of a crash would be
+    lost when the app starts again. Before mpv exists, ``mpv.log`` is
+    renamed to ``mpv.previous.log``, replacing an older one. An error is
+    logged and ignored — it must never stop the app from starting.
+    """
+    source = paths.mpv_log()
+    target = paths.mpv_previous_log()
+    try:
+        if source.exists():
+            target.unlink(missing_ok=True)
+            source.rename(target)
+    except OSError:
+        log.warning("the mpv log of the last run could not be kept", exc_info=True)
+
+
 def configure_logging() -> None:
     """Log to the app log file (FIXES C1).
 
-    ``paths.trim_logs()`` deletes an oversized log first, then the root
-    logger writes UTF-8 to ``paths.app_log()``. mpv writes to its own
+    UPDATE3 D4 first renames ``mpv.log`` to ``mpv.previous.log``, so the
+    log of the last run survives; the size limit then applies to
+    ``app.log`` only, because ``mpv.log`` is gone by then.
+    ``paths.trim_logs()`` deletes an oversized log, then the root logger
+    writes UTF-8 to ``paths.app_log()``. mpv writes to its own
     ``paths.mpv_log()``; two writers in one file conflict on Windows. A log
     that cannot be opened is recorded and skipped — it must never stop the
     app from starting.
     """
     global _log_handler
+    _keep_last_mpv_log()  # UPDATE3 D4: before mpv exists, and before the limit
     paths.trim_logs()
     try:
         handler = logging.FileHandler(paths.app_log(), encoding="utf-8")
@@ -406,6 +429,8 @@ def _show_dialog(message: str) -> None:
 def run_ui(args: list[str], settings: Settings) -> int:
     """Start the interface and run the event loop. Returns the exit code."""
     configure_logging()  # FIXES C1: errors are logged, they never vanish
+    # UPDATE3 D5: the session starts with the versions, without paths.
+    log.info("%s %s on %s", APP_NAME, __version__, platform.platform())
     winapi.suppress_disk_dialogs()  # FIXES C3: no Windows disk-error dialogs
 
     def hook(
@@ -421,6 +446,11 @@ def run_ui(args: list[str], settings: Settings) -> int:
 
     sys.excepthook = hook
     app, window = _create_window(args, settings)
+    # UPDATE3 D5: the Java menus are ready, or the session names why not.
+    if runtime.java_ready():
+        log.info("Java menus ready")
+    else:
+        log.info("Java menus not ready: %s", runtime.java_not_ready_reason())
     window.start()
     window.show()
     app.exec()

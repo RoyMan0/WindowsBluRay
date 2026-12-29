@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtCore import QStandardPaths, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSlider,
     QTabWidget,
@@ -33,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from windowsbluray import APP_NAME, __version__, paths, runtime
+from windowsbluray import APP_NAME, __version__, log_export, paths, runtime
 from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 
@@ -371,13 +372,34 @@ class SettingsDialog(QDialog):
         open_logs = QPushButton("Open log folder")
         open_logs.setAccessibleName("Open log folder")
         open_logs.clicked.connect(lambda: self._open_path(paths.logs_dir()))
+        # UPDATE3 D1: the tester saves a redacted ZIP of the logs for a report.
+        save_logs = QPushButton("Save logs...")
+        save_logs.setAccessibleName("Save logs...")
+        save_logs.clicked.connect(self._on_save_logs)
         logs_row = QHBoxLayout()
         logs_row.addWidget(open_logs)
+        logs_row.addWidget(save_logs)
         logs_row.addStretch(1)
         layout.addLayout(logs_row)
 
         layout.addStretch(1)
         return page
+
+    def _on_save_logs(self) -> None:
+        """UPDATE3 D1: ask where to save the report ZIP, then write it.
+
+        The suggestion is ``WindowsBluRay-logs-YYYYMMDD-HHMM.zip`` on the
+        desktop. A failure shows a plain message; the export never crashes.
+        """
+        desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+        name = log_export.suggested_zip_name()
+        suggestion = str(Path(desktop) / name) if desktop else name
+        target, _ = QFileDialog.getSaveFileName(self, "Save logs", suggestion, "Zip files (*.zip)")
+        if not target:
+            return
+        result = log_export.export_logs(Path(target), self._settings)
+        if not result.ok:
+            QMessageBox.warning(self, APP_NAME, result.message)
 
     @staticmethod
     def _open_path(path: Path) -> None:

@@ -31,11 +31,53 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 23, ready discs A
 - [x] Phase 24, ready discs B
 - [x] Phase 25, ready discs C
-- [ ] Phase 26, ready discs D
+- [x] Phase 26, ready discs D
 - [ ] Phase 27, ready discs final check
 
 ## Decisions
 
+- Phase 26 plan, decided up front: `UPDATE3.md` Part D items D1 to D5 only,
+  each with a failing test first, then the fix, then the box in `UPDATE3.md`
+  is ticked. Work order follows the dependencies: D3 first (the pure
+  `redact(text, user, computer, home)` in the new Qt-free
+  `src/windowsbluray/log_export.py`), then D2 (the `info.txt` contents),
+  then D1 (the "Save logs..." button on the About tab next to "Open log
+  folder", suggesting `WindowsBluRay-logs-YYYYMMDD-HHMM.zip` on the
+  desktop, writing the ZIP, a plain message on failure, never a crash),
+  then D4 (the `mpv.log` to `mpv.previous.log` rename in
+  `configure_logging`), then D5 (the session lines in `app.log`).
+  Decisions inside the items: the redaction replaces the home folder
+  first (case-insensitive, `\`, `\\` and `/` all separators, with a
+  boundary so a longer folder name is not matched partly), then the user
+  and computer names as whole words of at least 3 characters, then the
+  folder after `Users` in any Windows path — drive-letter and UNC —
+  whether it is the current user or has spaces, then `id=` plus 8 or more
+  hex digits as `id=[drive]`; everything written into the ZIP (the log
+  contents and `info.txt`) is redacted, and the ZIP entry names and the
+  suggested ZIP name are fixed and carry no user name. `info.txt` holds
+  the app version, the platform/Windows version, one row per
+  `runtime.status()` component reading found, not found or "could not be
+  loaded" without any path, whether `libmmbd64.dll` is beside the exe or
+  in the `libs` folder (presence only), the settings except `key_file`
+  and `window_geometry`, and a status line per log — a log read while
+  the app or mpv still holds it open is included, a missing or locked one
+  is named (`app.log`/`mpv.log` always get a line; `mpv.previous.log`
+  only when present). D4: the rename happens in `configure_logging`
+  before the size limit, replacing an older `mpv.previous.log`, an error
+  is logged and ignored, and the size limit then applies to `app.log`
+  only because `mpv.log` is gone by then; `--self-test` never calls
+  `configure_logging`, so it renames nothing. D5: the start line (app
+  version and platform), the Java-menus line and the error-title line
+  live in `run_ui`/`MainWindow`; a new `runtime.java_not_ready_reason()`
+  gives a path-free reason (the files missing, a non-ASCII path, a
+  `jvm.dll` load failure, the data folder); "disc found"/"disc removed"
+  use `scanner.short_source()` — a drive letter for a drive, the last
+  name otherwise, never a full path; the five start kinds are movie,
+  resume, start over, menu and a title number; the disc-menu active and
+  not-active lines follow `menu_active_changed`; "back to the home
+  page" follows `_go_home`. Tests use invented names only and build any
+  `Users\<name>` path from parts, because `tools/check_public.py` bans
+  such literals in any file.
 - Phase 25 plan, decided up front: `UPDATE3.md` Part C items C1 to C3 only,
   each with a failing test first, then the fix, then the box in `UPDATE3.md`
   is ticked. C1: in `keymap.resolve` with a menu active, Esc in full screen
@@ -1593,6 +1635,63 @@ starts or the screen is left. The real behaviour behind C2 and C3 — that
 the 30 ms throttle feels on a real menu — leans on the UPDATE3 facts and
 real hardware; see "Needs Windows check". The commit belongs to the runner.
 
+Phase 26, ready discs D, is complete: `.venv/bin/python tools/check.py`
+passes with 1092 tests. Every UPDATE3 Part D item got a failing test first,
+then the fix, then its box in `UPDATE3.md` was ticked, in the dependency
+order D3 → D2 → D1 → D4 → D5. D3 the pure redaction: the new Qt-free
+`src/windowsbluray/log_export.py` holds `redact(text, user, computer,
+home)` — the home folder becomes `[home]` whatever the separator spelling
+(`\`, `\\`, `/`, with a boundary so a longer folder name is not matched
+partly), the user and computer names become `[user]` and `[computer]` as
+whole words of at least three characters, the folder after `Users` in any
+drive-letter or UNC path becomes `[user]` (spaces included), and `id=`
+plus 8 or more hex digits becomes `id=[drive]`; the tests use invented
+names and build every `Users` path from parts, because
+`tools/check_public.py` rejects such literals in any file. D2 the report
+contents: `info.txt` carries the app version, the platform/Windows
+version, one row per `runtime.status()` component reading found, not
+found or "could not be loaded" without any path, whether
+`libmmbd64.dll` is beside the exe or in the `libs` folder (presence only,
+via `mmbd_location()`), the settings except `key_file` and
+`window_geometry`, and a status line per log — `app.log` and `mpv.log`
+always get one ("saved", "missing" or "locked", the lock faked in the
+tests so the Windows CI runner is not asked for file modes),
+`mpv.previous.log` only when present. D1 the export: the About tab gained
+a "Save logs..." button next to "Open log folder"; it suggests
+`WindowsBluRay-logs-YYYYMMDD-HHMM.zip` on the desktop
+(`QStandardPaths` DesktopLocation), and `export_logs(target, settings)`
+writes the ZIP — `info.txt` plus every readable log, all redacted, fixed
+entry names that carry no user name — and never raises: an unwritable
+target comes back as the plain message "The logs could not be saved.",
+shown with `QMessageBox.warning`, and the message carries no path. D4 the
+log of the last run: `configure_logging` first renames `mpv.log` to
+`mpv.previous.log` (`paths.mpv_previous_log()`), replacing an older one,
+so a crash log survives the next start; the rename error is logged and
+ignored, the size limit then applies to `app.log` only because `mpv.log`
+is gone, and `--self-test` never calls `configure_logging`, so it renames
+nothing. D5 the session lines at INFO in `app.log`, none of them carrying
+a path: the start line (app version and `platform.platform()`) and the
+Java line in `run_ui` — "Java menus ready", or "Java menus not ready:
+<reason>" from the new `runtime.java_not_ready_reason()`, which reports
+the files missing, `jvm.dll could not be loaded` (a new
+`_java_load_failed` flag, because the recorded load error can carry a
+path), the recorded path-free error, or a fallback; "disc found"/"disc
+removed" by `scanner.short_source()` — a drive letter for a drive, the
+last name otherwise; the five start kinds ("started: movie", "started:
+resume", "started: start over", "started: menu", "started: title NNNNN",
+the Disc-menu-during-play counting as a menu start); "disc menu active"/
+"disc menu not active" through the new `_on_menu_active_changed` handler
+that replaced the direct `video.set_menu_active` connection; "back to
+the home page" after `_go_home`'s guard; and "error shown: <title>" with
+the same `". "` split the error screen uses. The redaction was checked
+geometrically against the two real logs' shapes only through the invented
+names in the tests; whether a real tester's logs carry personal details
+the four rules miss, and whether reading a log mpv still holds open works
+on Windows, need the real machine; see "Needs Windows check". The
+settings-about screenshot goes stale with the new button and is
+regenerated in Phase 27's Finish list, which owns `tools/screenshots.py`.
+The commit belongs to the runner.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1877,3 +1976,18 @@ real hardware; see "Needs Windows check". The commit belongs to the runner.
   the menu stumbling over them (C3). The Escape change (C1) is pure Python
   and fully tested offscreen; the full-screen toggle it drives still needs
   the Windows check above.
+- The Phase 26 items on a real machine: that the four redaction rules really
+  cover a tester's logs — the rules were derived from the two real logs
+  UPDATE3 quotes, but only invented names were tested here, so a real log
+  may still carry a personal detail the rules miss (a name inside a token
+  that is not a whole word, a path spelled in a way the home rule does not
+  match); that reading a log mpv still holds open really works on Windows —
+  the "locked" status is faked with a `PermissionError` in the tests,
+  because file locking behaves differently there (D2); that the ZIP opens
+  in Windows' own unzip and the redacted text reads usefully to the person
+  receiving the report (D1); that the `mpv.log` to `mpv.previous.log`
+  rename really happens before mpv opens its log on Windows, and an older
+  `mpv.previous.log` is replaced without a sharing violation (D4); and that
+  the session lines (D5) really land in `app.log` at INFO on a real start —
+  the tests run them against stubs, and `platform.platform()` reports the
+  real Windows version only on Windows.

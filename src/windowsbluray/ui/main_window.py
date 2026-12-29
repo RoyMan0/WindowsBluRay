@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from windowsbluray import runtime, winapi
+from windowsbluray.disc import scanner
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player import options as mpv_options
@@ -315,7 +316,9 @@ class MainWindow(QMainWindow):
         self._player.tracks_changed.connect(self._on_tracks_changed)
         self._player.chapters_changed.connect(video.set_chapters)
         self._player.editions_changed.connect(self._on_editions_changed)
-        self._player.menu_active_changed.connect(video.set_menu_active)
+        # UPDATE3 D5: the disc menu state is part of the session record, so
+        # it goes through the handler instead of straight to the page.
+        self._player.menu_active_changed.connect(self._on_menu_active_changed)
         self._player.video_info_changed.connect(self._maybe_hdr_hint)
         self._player.buffering_changed.connect(video.set_buffering)
         self._player.volume_changed.connect(video.set_volume)
@@ -435,6 +438,9 @@ class MainWindow(QMainWindow):
 
     def show_disc(self, info: DiscInfo) -> None:
         """Show a scanned disc on the home page and apply any resume point."""
+        # UPDATE3 D5: the session records the found disc by its drive
+        # letter or last name — never a full path.
+        log.info("disc found: %s", scanner.short_source(info.device))
         self._home.set_scanning(False)
         self._disc = info
         self._home.set_disc(info)
@@ -478,6 +484,9 @@ class MainWindow(QMainWindow):
         self.scan(drive)
 
     def _on_disc_removed(self, drive: str) -> None:
+        # UPDATE3 D5: the session records the removed disc by its drive
+        # letter or last name — never a full path.
+        log.info("disc removed: %s", scanner.short_source(drive))
         # FIXES C4: the drive no longer holds a disc, so it leaves the picker.
         self._drive_discs = [d for d in self._drive_discs if not _same_root(d, drive)]
         if self._scanning_path is not None and _same_root(self._scanning_path, drive):
@@ -563,6 +572,8 @@ class MainWindow(QMainWindow):
         takes it over; every other case stops as before."""
         if self._stack.currentWidget() is not self._video:
             return
+        # UPDATE3 D5: the session records the way back to the home page.
+        log.info("back to the home page")
         self._save_progress()
         self._resume_timer.stop()
         # UPDATE3 C2: leaving the page cancels a waiting "discnav menu"
@@ -648,6 +659,7 @@ class MainWindow(QMainWindow):
         reloads the menu the old way if no menu came back. Any other
         playback loads ``bd://menu`` as before.
         """
+        log.info("started: menu")  # UPDATE3 D5
         self._save_progress()
         if self._play_target == "menu" and self._file_loaded:
             self._menu_nav_playlist = self._player.current_playlist()
@@ -685,7 +697,16 @@ class MainWindow(QMainWindow):
             winapi.keep_awake(True)
         self._video.opening_finished()
 
-    def _on_playback_failed(self, _message: str) -> None:
+    def _on_menu_active_changed(self, active: bool) -> None:
+        """UPDATE3 D5: the session records the disc menu becoming active
+        and not active. mpv emits the signal only on a change."""
+        self._video.set_menu_active(active)
+        log.info("disc menu %s", "active" if active else "not active")
+
+    def _on_playback_failed(self, message: str) -> None:
+        # UPDATE3 D5: the session names the error the user sees — its
+        # title, the same split the error screen shows.
+        log.info("error shown: %s", message.partition(". ")[0])
         winapi.keep_awake(False)  # FIXES C2: an error releases the request
 
     def _on_paused_changed(self, paused: bool) -> None:
@@ -948,20 +969,25 @@ class MainWindow(QMainWindow):
         resumed = self._resume.resume(info.disc_id) if self._settings.resume_enabled else None
         if resumed is not None:
             target, start = resumed
+            log.info("started: resume")  # UPDATE3 D5
         elif self._settings.start_with_menu:
             target, start = "menu", 0.0
+            log.info("started: menu")  # UPDATE3 D5
         else:
             target, start = "longest", 0.0
+            log.info("started: movie")  # UPDATE3 D5
         self._play(target, start)
 
     def _on_start_over(self) -> None:
         # UPDATE3 B4: start over is a movie start too.
         self._remember_last_start("movie")
+        log.info("started: start over")  # UPDATE3 D5
         self._play("longest", 0.0)
 
     def _on_menu(self) -> None:
         # UPDATE3 B4: the home page's Disc menu expects the menu next.
         self._remember_last_start("menu")
+        log.info("started: menu")  # UPDATE3 D5
         self._play("menu", 0.0)
 
     def _remember_last_start(self, what: str) -> None:
@@ -972,6 +998,7 @@ class MainWindow(QMainWindow):
             save_settings(self._settings)
 
     def _on_title(self, title: Title) -> None:
+        log.info("started: title %05d", title.playlist)  # UPDATE3 D5
         self._play(f"mpls/{title.playlist:05d}", 0.0)
 
     # --- drag and drop ----------------------------------------------------
