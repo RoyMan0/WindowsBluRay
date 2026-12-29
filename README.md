@@ -8,6 +8,11 @@ automatically, remembers where you stopped, and explains playback failures in
 plain language. It has no ads, no telemetry and no network access of any
 kind.
 
+> **Store-bought movies need one more program.** Commercial discs are
+> encrypted, and this app cannot decrypt them by itself. You need to install
+> MakeMKV, a separate program, and copy one file from it. See
+> [Playing store-bought discs](#playing-store-bought-discs).
+
 ## Screenshot
 
 Screenshot placeholder: the home screen has not been captured into the
@@ -16,17 +21,60 @@ repository yet. Every interface state can be rendered with
 
 ## Download and run
 
-1. Download the latest `WindowsBluRay-…-win64.zip` from the **Releases** page
-   of this repository (the tab next to **Code**).
-2. Unzip the folder somewhere, for example `C:\Tools\WindowsBluRay`.
-3. Double-click `WindowsBluRay.exe`.
+You need a 64-bit Windows 11 PC and a Blu-ray drive. For 4K discs, the drive
+must be able to read 4K UHD discs.
 
-There is no installer: the app is one folder, and it writes its settings and
-logs to `%LOCALAPPDATA%\WindowsBluRay`.
+1. Open the **Releases** page of this repository and download the latest
+   `WindowsBluRay-…-win64.zip`.
+2. Right-click the ZIP, choose **Extract All**, and pick a folder you want to
+   keep, for example `C:\Tools`.
+3. Open the extracted `WindowsBluRay` folder and double-click
+   `WindowsBluRay.exe`. Keep all the files in the folder together.
+4. For store-bought movies, also follow
+   [Playing store-bought discs](#playing-store-bought-discs) below.
 
-Windows SmartScreen may warn that the app is unsigned, because the release is
-not code-signed. If you got the file from this repository's Releases page,
-choose **More info** → **Run anyway**.
+There is no installer, and Java for disc menus is already included. Settings
+and logs are kept in `%LOCALAPPDATA%\WindowsBluRay`.
+
+Windows SmartScreen may warn about the app, because the release is not
+code-signed. If you got the file from this repository's Releases page, choose
+**More info** → **Run anyway**.
+
+**To update,** download the new ZIP and extract it to a new folder. If you
+play store-bought discs, copy `libmmbd64.dll` into the new folder too.
+
+**To uninstall,** delete the app folder and `%LOCALAPPDATA%\WindowsBluRay`.
+
+## Playing store-bought discs
+
+Commercial Blu-ray and 4K UHD discs are encrypted. This app contains no
+decryption code and no keys. It can play these discs through MakeMKV, a
+separate program that you install yourself. MakeMKV is not part of this
+project, and it needs a valid license or a trial or beta key.
+
+1. Install MakeMKV for Windows from its official website.
+2. Insert your movie, open MakeMKV and click the drive icon. If a list of
+   titles appears, MakeMKV can unlock the disc. If it shows an error, this
+   app will not be able to play the disc this way either.
+3. Open MakeMKV's install folder, usually `C:\Program Files (x86)\MakeMKV`,
+   and copy `libmmbd64.dll`.
+4. Paste it into the folder that contains `WindowsBluRay.exe`. Do not rename
+   it.
+5. Close MakeMKV but leave it installed. The file you copied needs it.
+6. Restart WindowsBluRay with the disc in the drive and press **Play movie**.
+
+The first start of a disc can take a minute or so. **Settings → Disc
+support** may still say that the AACS library was not found; that is normal
+with MakeMKV.
+
+| Problem | What to try |
+| --- | --- |
+| "This disc is encrypted" | Check that `libmmbd64.dll` is next to `WindowsBluRay.exe`, then restart the app. |
+| Another unlocking error | Check that MakeMKV still opens the disc and that its key has not expired. |
+| A 4K disc does not open | The drive may not support 4K UHD discs. |
+
+You are responsible for following the laws where you live. Unlocking discs,
+even ones you own, is not allowed everywhere.
 
 ## What works
 
@@ -92,8 +140,8 @@ Play/pause, volume, chapters, fullscreen and the track keys keep working.
 
 ## Encrypted discs
 
-Commercial discs are encrypted. This app contains no decryption code and no
-keys.
+For setup steps, see [Playing store-bought discs](#playing-store-bought-discs).
+This section explains how it works.
 
 The Blu-ray library inside the player (libbluray, within libmpv) can use
 decryption libraries that *you* install yourself — for example an AACS
@@ -101,8 +149,6 @@ library with its key file, or a BD+ library. WindowsBluRay detects whether
 they are present (Settings → Disc support) and explains the resulting errors
 in plain language. It never ships, downloads, opens or looks inside key
 files.
-
-You are responsible for following the laws where you live.
 
 ## Limits
 
@@ -168,4 +214,4 @@ GPL-3.0-or-later. See `LICENSE`, and `THIRD_PARTY.md` for the bundled
 components.
 
 "Blu-ray" is a trademark of the Blu-ray Disc Association. This project is
-not affiliated with it.
+not affiliated with it, or with MakeMKV.
