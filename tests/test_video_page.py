@@ -8,7 +8,8 @@ the disc-menu pointer forwarding. No player, disc or libmpv is needed.
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent, QPointingDevice
 from PySide6.QtWidgets import QApplication
 from pytestqt.qtbot import QtBot
 
@@ -51,6 +52,20 @@ def leave_overlay(overlay: OverlayWindow) -> None:
     overlay.leaveEvent(event)
 
 
+def move_event(pos: QPoint) -> QMouseEvent:
+    """A synthetic mouse move, as a real move would arrive."""
+    return QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(pos),
+        QPointF(pos),
+        QPointF(pos),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPointingDevice.primaryPointingDevice(),
+    )
+
+
 # --- the surface --------------------------------------------------------------
 
 
@@ -89,6 +104,34 @@ def test_double_click_goes_fullscreen_and_does_not_pause(qtbot: QtBot) -> None:
     qtbot.wait(2 * QApplication.doubleClickInterval())
     assert doubles == [True]
     assert pauses == []
+
+
+def test_surface_tracks_the_mouse_without_a_button(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    assert page.surface.hasMouseTracking()
+
+
+def test_a_move_at_the_same_position_is_ignored(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    moves: list[QPoint] = []
+    page.surface.pointer_moved.connect(moves.append)
+    event = move_event(QPoint(50, 60))
+    page.surface.mouseMoveEvent(event)
+    page.surface.mouseMoveEvent(event)  # showing a window can create false moves
+    assert moves == [QPoint(50, 60)]
+
+
+def test_moves_reach_the_disc_menu_only_while_one_is_active(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.mouseMoveEvent(move_event(QPoint(10, 10)))
+    assert events == []  # no menu: the move only shows the controls
+    page.set_menu_active(True)
+    page.surface.mouseMoveEvent(move_event(QPoint(20, 20)))
+    assert events == [(QPoint(20, 20), False)]
 
 
 # --- session state ------------------------------------------------------------
@@ -137,6 +180,26 @@ def test_controls_hide_after_the_timeout(qtbot: QtBot) -> None:
     assert not page.top_bar.isVisible()
     assert not page.bottom_bar.isVisible()
     assert page.surface.cursor().shape() == Qt.CursorShape.BlankCursor
+
+
+def test_mouse_movement_over_the_video_brings_the_controls_back(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.resize(800, 500)
+    QApplication.processEvents()
+    page.start_playback("D")
+    moved: list[QPoint] = []
+    page.surface.pointer_moved.connect(moved.append)
+    page._on_hide_timeout()
+    assert not page.bottom_bar.isVisible()
+    # QTest delivers the move only because the surface tracks the mouse;
+    # without tracking the hidden controls could never come back.
+    qtbot.mouseMove(page.surface, QPoint(120, 140))
+    QApplication.processEvents()
+    assert moved == [QPoint(120, 140)]  # the move reached the surface at all
+    assert page.top_bar.isVisible()
+    assert page.bottom_bar.isVisible()
+    assert page.surface.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert page._hide_timer.isActive()  # and they hide again after the timeout
 
 
 def test_paused_controls_stay_visible(qtbot: QtBot) -> None:
@@ -282,7 +345,7 @@ def test_perform_relays_simple_actions(qtbot: QtBot, action: Action, signal: str
         (Action.MENU_UP, "up"),
         (Action.MENU_DOWN, "down"),
         (Action.MENU_SELECT, "select"),
-        (Action.MENU_PREV, "back"),
+        (Action.MENU_PREV, "prev"),  # mpv's action is "prev"; there is no "back"
         (Action.MENU_POPUP, "popup"),
         (Action.MENU_MENU, "menu"),
     ],

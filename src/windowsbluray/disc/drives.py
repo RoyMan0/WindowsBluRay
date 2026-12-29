@@ -58,17 +58,19 @@ class DriveWorker(QObject):
 
     @Slot()
     def poll(self) -> None:
-        """Compare the current drives with the last poll and emit changes."""
+        """Compare the drives that hold a disc with the last poll, and emit
+        changes. A drive that stays present but gains or loses its disc is
+        what insert and eject look like, so drives alone are not compared."""
         if self._playing:
             return
         try:
-            current = set(self._drives())
+            drives = list(self._drives())
         except Exception:
             log.warning("drive poll failed", exc_info=True)
             return
+        current = {drive for drive in drives if self._has_disc(drive)}
         for drive in sorted(current - self._known):
-            if self._has_disc(drive):
-                self.disc_inserted.emit(drive)
+            self.disc_inserted.emit(drive)
         for drive in sorted(self._known - current):
             self.disc_removed.emit(drive)
         self._known = current

@@ -93,6 +93,29 @@ def test_poll_is_paused_while_playing() -> None:
     assert inserted == ["E:\\"]
 
 
+def test_insert_and_eject_on_a_drive_that_stays_present() -> None:
+    # The drive never disappears; only the disc inside it changes. Polling
+    # drives alone would miss every insert and eject.
+    state = {"disc": False}
+    worker = DriveWorker(drives_func=lambda: ["E:\\"], disc_func=lambda _d: state["disc"])
+    inserted: list[str] = []
+    removed: list[str] = []
+    worker.disc_inserted.connect(inserted.append)
+    worker.disc_removed.connect(removed.append)
+    worker.poll()  # drive present, no disc
+    assert inserted == []
+    assert removed == []
+    state["disc"] = True
+    worker.poll()  # disc inserted
+    assert inserted == ["E:\\"]
+    state["disc"] = False
+    worker.poll()  # disc ejected
+    assert removed == ["E:\\"]
+    state["disc"] = True
+    worker.poll()  # disc inserted again
+    assert inserted == ["E:\\", "E:\\"]
+
+
 def test_poll_survives_a_failing_drive_function() -> None:
     def boom() -> list[str]:
         raise OSError("drive enumeration failed")

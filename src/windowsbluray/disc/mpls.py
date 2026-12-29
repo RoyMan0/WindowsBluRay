@@ -17,7 +17,7 @@ from windowsbluray.disc.models import AudioStream, SubtitleStream, Title, VideoS
 TICKS = 45000.0
 MAX_SIZE = 4 * 1024 * 1024  # reject playlists over 4 MiB
 
-_VERSIONS = {0x0100, 0x0200, 0x0300}
+_VERSIONS = {b"0100", b"0200", b"0240", b"0300"}  # ASCII text, as in real files
 
 VIDEO_FORMATS = {
     1: "480i",
@@ -196,18 +196,18 @@ def _parse_marks(reader: BitReader, start: int, items: list[_PlayItem]) -> tuple
     for _ in range(count):
         reader.skip(1)  # reserved
         mark_type = reader.u8()
-        play_item_ref = reader.u16()
+        play_item_ref = reader.u16()  # counts from 0: 0 is the first PlayItem
         time = reader.u32()
         reader.skip(2)  # reference stream PID
         reader.skip(4)  # duration
         if mark_type != MARK_CHAPTER:
             continue
-        if not 1 <= play_item_ref <= len(items):
-            raise MplsError(f"chapter references missing PlayItem {play_item_ref}")
-        before = sum(durations[: play_item_ref - 1])
-        seconds = (before + time - items[play_item_ref - 1].in_time) / TICKS
+        if not 0 <= play_item_ref < len(items):
+            continue  # a mark pointing at a missing item is skipped
+        before = sum(durations[:play_item_ref])
+        seconds = (before + time - items[play_item_ref].in_time) / TICKS
         if seconds < 0 or seconds > total / TICKS + 1e-6:
-            raise MplsError("chapter time is outside the playlist")
+            continue  # a mark outside the playlist is skipped; the title lives on
         chapters.append(seconds)
     return tuple(chapters)
 
@@ -221,9 +221,9 @@ def parse_mpls(data: bytes, playlist: int) -> Title:
         reader = BitReader(data)
         if reader.take(4) != b"MPLS":
             raise MplsError("not an MPLS file")
-        version = reader.u32()
+        version = reader.take(4)  # the version is ASCII text, not a number
         if version not in _VERSIONS:
-            raise MplsError(f"unsupported MPLS version {version:08x}")
+            raise MplsError(f"unsupported MPLS version {version!r}")
         playlist_start = reader.u32()
         mark_start = reader.u32()
         reader.u32()  # extension data start, ignored

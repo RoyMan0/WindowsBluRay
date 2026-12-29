@@ -29,7 +29,7 @@ class VideoSurface(QWidget):
 
     clicked = Signal()  # a single click, delayed so a double-click does not pause
     double_clicked = Signal()
-    pointer_moved = Signal(QPoint)  # widget pixels, only while a menu is active
+    pointer_moved = Signal(QPoint)  # widget pixels, on every move whose position changed
     pointer_clicked = Signal(QPoint)  # widget pixels, only while a menu is active
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -37,7 +37,11 @@ class VideoSurface(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
         no_focus(self)
+        # Moves must arrive even without a button held down, or the hidden
+        # controls could never come back (section 8.3).
+        self.setMouseTracking(True)
         self._menu_mode = False
+        self._last_move: QPoint | None = None
         self._click_timer = QTimer(self)
         self._click_timer.setSingleShot(True)
         self._click_timer.setInterval(
@@ -82,6 +86,12 @@ class VideoSurface(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self._menu_mode:
-            self.pointer_moved.emit(event.position().toPoint())
+        # Every move shows the controls; the video page forwards the position
+        # to the disc menu only while one is active. A move whose position has
+        # not changed is ignored, because showing a window can create false
+        # moves.
+        pos = event.position().toPoint()
+        if pos != self._last_move:
+            self._last_move = pos
+            self.pointer_moved.emit(pos)
         super().mouseMoveEvent(event)

@@ -160,7 +160,9 @@ def playlist_mark(marks: Iterable[tuple[int, int, int]] = ()) -> bytes:
 
 
 def mpls_file(
-    items: Iterable[bytes], marks: Iterable[tuple[int, int, int]] = (), version: int = 0x0200
+    items: Iterable[bytes],
+    marks: Iterable[tuple[int, int, int]] = (),
+    version: bytes = b"0200",
 ) -> bytes:
     playlist = play_list(items)
     mark_section = playlist_mark(marks)  # always present, even when empty
@@ -170,7 +172,7 @@ def mpls_file(
     ext_start = mark_start + len(mark_section)
     return (
         b"MPLS"
-        + _u32(version)
+        + version
         + _u32(playlist_start)
         + _u32(mark_start)
         + _u32(ext_start)
@@ -190,11 +192,11 @@ def _index_object(kind: str, object_id: int = 1) -> bytes:
 
 
 def index_file(
-    version: int = 0x0300,
+    version: bytes = b"0300",
     first: str = "HDMV",
     first_id: int = 1,
     top: str = "HDMV",
     top_id: int = 1,
 ) -> bytes:
     index_data = _u32(28) + _index_object(first, first_id) + _index_object(top, top_id)
-    return b"INDX" + _u32(version) + _u32(12) + index_data
+    return b"INDX" + version + _u32(12) + index_data

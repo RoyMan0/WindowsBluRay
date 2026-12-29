@@ -131,7 +131,7 @@ class PlayerBase(QObject):
     def menu_command(self, action: str, x: float | None = None, y: float | None = None) -> None:
         """Run a disc-menu command.
 
-        Actions: up, down, left, right, select, back, menu, popup, or
+        Actions: up, down, left, right, select, prev, menu, popup, or
         ``"mouse-move"``/``"mouse-click"`` with coordinates from 0 to 1
         across the video picture.
         """

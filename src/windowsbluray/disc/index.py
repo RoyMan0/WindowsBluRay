@@ -42,7 +42,7 @@ def parse_index(data: bytes) -> IndexInfo:
         reader = BitReader(data)
         if reader.take(4) != b"INDX":
             return unknown
-        is_uhd = reader.u32() == 0x0300
+        is_uhd = reader.take(4) == b"0300"  # the version is ASCII text
         index_start = reader.u32()
         # The objects sit at index_start + 4 and index_start + 16.
         first_playback = _object_kind(data, index_start + 4)

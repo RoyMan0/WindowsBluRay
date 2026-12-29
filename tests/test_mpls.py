@@ -108,7 +108,7 @@ def test_uhd_hevc_hdr10() -> None:
             ],
         ),
     )
-    title = parse_mpls(builders.mpls_file([item], version=0x0300), 804)
+    title = parse_mpls(builders.mpls_file([item], version=b"0300"), 804)
     video = title.video[0]
     assert video.codec == "HEVC"
     assert video.resolution == "2160p"
@@ -133,10 +133,11 @@ def test_chapters_across_items() -> None:
         builders.play_item(clip="00001", out_time=builders.TICKS * 60),
         builders.play_item(clip="00002", in_time=builders.TICKS * 10, out_time=builders.TICKS * 70),
     ]
+    # play_item_ref counts from 0: 0 is the first PlayItem.
     marks = [
-        (1, 1, 0),  # chapter at the very start
-        (1, 2, builders.TICKS * 30),  # 30 s into the second item -> 60 + 30 - 10 = 80 s
-        (2, 2, 0),  # a non-chapter mark, ignored
+        (1, 0, 0),  # chapter at the very start
+        (1, 1, builders.TICKS * 30),  # 30 s into the second item -> 60 + 30 - 10 = 80 s
+        (2, 1, 0),  # a non-chapter mark, ignored
     ]
     title = parse_mpls(builders.mpls_file(items, marks), 806)
     assert title.chapters == (0.0, 80.0)
@@ -198,6 +199,34 @@ def test_fm_ts_clip_type_is_accepted() -> None:
     assert title.clips[0][0] == "00001"
 
 
+def test_header_version_is_ascii_text() -> None:
+    # The version field is the ASCII text "0200", so the whole header is the
+    # literal bytes 4D 50 4C 53 30 32 30 30 — not the number 0x0200.
+    header = bytes.fromhex("4D504C5330323030")
+    item = builders.play_item(out_time=int(builders.TICKS * 10))
+    body = builders.mpls_file([item])
+    assert body[:8] == header  # the builder writes the same literal bytes
+    title = parse_mpls(header + body[8:], 800)
+    assert title.duration == pytest.approx(10.0)
+
+
+def test_numeric_version_is_rejected() -> None:
+    # The old wrong assumption: the version as a big-endian number. Real
+    # files carry the ASCII text, so the numeric form must not parse.
+    item = builders.play_item(out_time=int(builders.TICKS * 10))
+    data = builders.mpls_file([item])
+    numeric = b"MPLS" + b"\x00\x00\x02\x00" + data[8:]
+    with pytest.raises(MplsError):
+        parse_mpls(numeric, 800)
+
+
+@pytest.mark.parametrize("version", [b"0100", b"0200", b"0240", b"0300"])
+def test_every_version_in_the_plan_is_accepted(version: bytes) -> None:
+    item = builders.play_item(out_time=int(builders.TICKS * 10))
+    title = parse_mpls(builders.mpls_file([item], version=version), 800)
+    assert title.duration == pytest.approx(10.0)
+
+
 def test_truncation_sweep() -> None:
     """Every prefix of a valid file must be a valid title or MplsError."""
     items = [
@@ -216,8 +245,8 @@ def test_truncation_sweep() -> None:
             clip="00002", in_time=builders.TICKS * 10, multi_angle=True, angle_count=2
         ),
     ]
-    marks = [(1, 1, 0), (1, 2, builders.TICKS * 20)]
-    data = builders.mpls_file(items, marks, version=0x0300)
+    marks = [(1, 0, 0), (1, 1, builders.TICKS * 20)]
+    data = builders.mpls_file(items, marks, version=b"0300")
     for cut in range(len(data)):
         try:
             parse_mpls(data[:cut], 840)
@@ -280,15 +309,22 @@ def test_invalid_clip_type_is_rejected() -> None:
         parse_mpls(builders.mpls_file([item]), 1)
 
 
-def test_chapter_referencing_missing_item_is_rejected() -> None:
+def test_chapter_referencing_missing_item_is_skipped() -> None:
     items = [builders.play_item(clip="00001")]
     marks = [(1, 5, 0)]  # five items are referenced, only one exists
-    with pytest.raises(MplsError):
-        parse_mpls(builders.mpls_file(items, marks), 1)
+    title = parse_mpls(builders.mpls_file(items, marks), 1)
+    assert title.chapters == ()  # the bad mark is skipped, the title survives
 
 
-def test_chapter_outside_the_playlist_is_rejected() -> None:
+def test_chapter_outside_the_playlist_is_skipped() -> None:
     items = [builders.play_item(clip="00001", out_time=builders.TICKS * 10)]
-    marks = [(1, 1, builders.TICKS * 500)]  # far beyond the 10 s title
-    with pytest.raises(MplsError):
-        parse_mpls(builders.mpls_file(items, marks), 1)
+    marks = [(1, 0, builders.TICKS * 500)]  # far beyond the 10 s title
+    title = parse_mpls(builders.mpls_file(items, marks), 1)
+    assert title.chapters == ()  # the bad mark is skipped, the title survives
+
+
+def test_a_bad_mark_does_not_kill_the_good_ones() -> None:
+    items = [builders.play_item(clip="00001", out_time=builders.TICKS * 10)]
+    marks = [(1, 0, 0), (1, 9, builders.TICKS * 5)]  # one good, one pointing nowhere
+    title = parse_mpls(builders.mpls_file(items, marks), 1)
+    assert title.chapters == (0.0,)

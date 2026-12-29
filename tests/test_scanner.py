@@ -57,7 +57,7 @@ def test_folder_source(tmp_path: Path) -> None:
             "00800.mpls": make_mpls(7200, "00001"),
             "00801.mpls": make_mpls(60, "00002"),
         },
-        index=builders.index_file(version=0x0300, top="HDMV", top_id=1),
+        index=builders.index_file(version=b"0300", top="HDMV", top_id=1),
         aacs=True,
     )
     info = open_source(root)
@@ -142,7 +142,7 @@ def test_mixed_case_names(tmp_path: Path) -> None:
     root = write_disc(
         tmp_path / "lower_disc",
         playlists={"00800.MPLS": make_mpls(300)},
-        index=builders.index_file(version=0x0200),
+        index=builders.index_file(version=b"0200"),
         index_name="INDEX.BDMV",
         bdmv_name="bdmv",
         playlist_name="playlist",
@@ -288,7 +288,7 @@ def test_drive_source_on_a_fake_drive_folder(
     write_disc(
         tmp_path / "E:",
         playlists={"00800.mpls": make_mpls(7200)},
-        index=builders.index_file(version=0x0300, top="BDJ"),
+        index=builders.index_file(version=b"0300", top="BDJ"),
     )
     info = open_source("E:")
     assert info.kind is SourceKind.DRIVE

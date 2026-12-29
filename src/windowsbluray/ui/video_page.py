@@ -48,7 +48,7 @@ _MENU_COMMANDS = {
     Action.MENU_UP: "up",
     Action.MENU_DOWN: "down",
     Action.MENU_SELECT: "select",
-    Action.MENU_PREV: "back",
+    Action.MENU_PREV: "prev",  # mpv's discnav action is "prev"; there is no "back"
     Action.MENU_POPUP: "popup",
     Action.MENU_MENU: "menu",
 }

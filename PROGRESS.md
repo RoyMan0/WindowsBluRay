@@ -15,7 +15,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 7, visual check
 - [x] Phase 8, packaging
 - [x] Phase 9, final review
-- [ ] Phase 10, fixes A
+- [x] Phase 10, fixes A
 - [ ] Phase 11, fixes B1 to B6
 - [ ] Phase 12, fixes B7 to B11
 - [ ] Phase 13, fixes C
@@ -36,9 +36,10 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   fenced code blocks inside it. The spec must never be modified.
 - MPLS interpretation fixes made while implementing section 5.2: PG/IG subtitle
   language sits at block bytes 1-3 while text subtitles (0x92) use bytes 2-4;
-  `index.bdmv` version is read as a u32 (`0x0300` = UHD); index playback objects
-  are read at `index_start + 4` (First Playback) and `index_start + 16` (Top
-  Menu). An unused `SUBTITLE_CODING` constant was dropped.
+  `index.bdmv` version was read as a u32 there (later corrected in Phase 10,
+  item A1: the version is ASCII text, read as four bytes); index playback
+  objects are read at `index_start + 4` (First Playback) and `index_start + 16`
+  (Top Menu). An unused `SUBTITLE_CODING` constant was dropped.
 - `disc/index.py` treats playback objects whose type bits are neither 1 (HDMV)
   nor 2 (BD-J) as a bad file and returns UNKNOWN, per "a missing or bad file
   gives UNKNOWN".
@@ -324,6 +325,26 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - Phase 9: `controls.py` is 354 lines, just past the 350 guideline. It holds
   the three section 8.5 control widgets as one cohesive module, and splitting
   four lines' worth would scatter it, like the other over-limit files above.
+- Phase 10 plan, decided up front: `FIXES.md` Part A is the spec; each item
+  gets a failing test first, then the fix, then its box in `FIXES.md` is
+  ticked. A1: the MPLS/index version is read as four ASCII bytes and compared
+  with `b"0100"`, `b"0200"`, `b"0240"`, `b"0300"` — the plan's set also
+  includes `0240`, which the old numeric set never had; `tests/builders.py`
+  takes `version: bytes` and its callers are updated. A2: `play_item_ref` is
+  used directly as the 0-based item index and a mark pointing nowhere or
+  outside the playlist is skipped, never fatal. A3: `DriveWorker.poll`
+  compares the set of drives that *contain a disc*, per its own docstring.
+  A4: `VideoSurface` turns on mouse tracking and emits `pointer_moved` on
+  every move whose position changed; `VideoPage` shows the controls on any
+  move and still forwards to the disc menu only while one is active. A5: the
+  disc-menu action is `prev`, not `back`, in `video_page.py`, the
+  `player/base.py` docstring and `tests/test_video_page.py`.
+- Phase 10: the A4 tests build synthetic moves with the non-deprecated
+  eight-argument `QMouseEvent` form and `QPointingDevice.primaryPointingDevice()`
+  (the shorter forms are deprecated in Qt 6.12 and warn). On the offscreen
+  platform a cursor move also delivers enter events to the *hidden* overlay
+  windows, so bar visibility alone cannot prove the fix; the test asserts
+  the move reaches the surface (`pointer_moved` fires) instead.
 
 ## Done
 
@@ -361,6 +382,16 @@ session: its rules make the git repository read-only and hand the commit to
 the runner. The working tree is clean of anything but the Phase 9 changes,
 and nothing has been pushed.
 
+Phase 10, fixes A, is complete: `.venv/bin/python tools/check.py` passes
+with 648 tests. All five Part A items are fixed with a failing test written
+first: A1 the MPLS and index version is ASCII text (a real disc's playlists
+were all rejected before this), A2 chapter marks count from 0 and a bad mark
+is skipped instead of fatal, A3 the drive poll compares the drives that
+contain a disc so inserts and ejects are noticed, A4 the video surface
+tracks the mouse so the hidden controls come back, A5 the disc-menu action
+is `prev`. Real-disc playback still needs a Windows check — this machine
+has no disc, drive or libmpv.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is unconfirmed: whether they
@@ -382,6 +413,12 @@ and nothing has been pushed.
   from memory and could not be checked against each project's own LICENSE
   file, because this machine has no internet access. The file says so at the
   top; verify each label before the repository goes public.
+- On the offscreen test platform, moving the cursor delivers enter events to
+  the *hidden* overlay windows, so `pointer_inside` turns true even when a
+  bar is not shown. The Phase 10 A4 tests therefore assert that a move
+  reaches the surface (`pointer_moved` fires), not only that the bars become
+  visible; on real Windows a hidden window receives no enter events. The
+  auto-hide behaviour itself still needs the Windows check below.
 
 ## Needs Windows check
 
