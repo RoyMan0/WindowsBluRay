@@ -186,6 +186,39 @@ def test_overlays_stay_inside_the_window(qtbot: QtBot, themed: None) -> None:
     assert not problems, "\n".join(problems)
 
 
+def test_more_popup_fits_and_scrolls_at_the_minimum_size(qtbot: QtBot, themed: None) -> None:
+    """UPDATE2 Finish: the "more" popup must fit at 800 x 500, scrolling if
+    needed. UPDATE2 A6 added the brightness header and row, and the popup's
+    own ten rows plus three headers need more height than the minimum window
+    leaves above the anchor button, so the popup caps to that space and its
+    scroll area takes over instead of clipping rows or hanging outside the
+    window."""
+    from windowsbluray.ui.video_page import VideoPage
+
+    state = next(s for s in screenshots.build() if s.name == "video-more-popup")
+    root, _overlays = state.build(MIN_SIZE)
+    qtbot.addWidget(root)
+    QApplication.processEvents()
+    QApplication.processEvents()
+    page = root.findChild(VideoPage)
+    assert page is not None
+    popup = page.more_popup
+    assert popup.isVisible()
+    origin = root.mapToGlobal(QPoint(0, 0))
+    position = popup.mapToGlobal(QPoint(0, 0))
+    # The whole popup stays inside the 800 x 500 window.
+    assert position.x() >= origin.x()
+    assert position.y() >= origin.y()
+    assert position.x() + popup.width() <= origin.x() + root.width()
+    assert position.y() + popup.height() <= origin.y() + root.height()
+    # It caps to the space the video leaves, never past it.
+    assert popup.height() <= page.surface.height() - 2 * theme.SPACING
+    # Its content is taller than the popup, so the scroll area really
+    # scrolls rather than clipping the last rows.
+    assert popup.content_height() > popup.height()
+    assert popup._scroll.verticalScrollBar().maximum() > 0
+
+
 # --- the tool itself ---------------------------------------------------------
 
 

@@ -406,6 +406,34 @@ def test_scan_logs_the_playlist_read_time(tmp_path: Path, caplog: pytest.LogCapt
     )
 
 
+def test_an_unreadable_file_does_not_log_its_full_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """B2: no log line carries a full path — not even in a rare failure
+    branch. An ``OSError`` from ``read_bytes()`` carries the file name in
+    its own text, so the scanner must not interpolate the raw exception
+    into its warnings."""
+    root = write_disc(
+        tmp_path / "SECRET",
+        playlists={"00800.mpls": make_mpls(7200), "00801.mpls": make_mpls(600)},
+    )
+    real_read_bytes = Path.read_bytes
+
+    def unreadable(self: Path) -> bytes:
+        if self.name in ("00800.mpls", "index.bdmv"):
+            raise OSError(13, "Permission denied", str(self))
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    with caplog.at_level(logging.WARNING, logger="windowsbluray.disc.scanner"):
+        info = open_source(root)
+    assert len(info.titles) == 1  # the readable playlist still parses
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "playlist 00800.mpls could not be read" in text
+    assert "index.bdmv could not be read" in text
+    assert str(root) not in text  # the full path never reaches the log
+
+
 # --- Phase 18, UPDATE2 B3: read each file once --------------------------------
 
 

@@ -27,10 +27,77 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 19, update C
 - [x] Phase 20, update D
 - [x] Phase 21, update E
-- [ ] Phase 22, update final check
+- [x] Phase 22, update final check
 
 ## Decisions
 
+- Phase 22 plan, decided up front: `UPDATE2.md` section Finish only, five
+  items. (1) Confirm in the code that every ticked item of Parts A to E is
+  done and has a test: three parallel read-only audits (A+B, C, D+E), each
+  citing the implementation site and the covering test per item, followed by
+  direct spot checks of the cited test names and code sites. (2) Run
+  `tools/screenshots.py` and confirm the "more" popup fits at 800 x 500,
+  scrolling if needed — verified programmatically, this session cannot view
+  images: the visual test already builds every state at the 800 x 500
+  minimum and pins that no overlay hangs outside the window; a new pinning
+  test will assert the more popup's capped height and its scroll area at
+  that size, and the regenerated PNGs get analysed for non-blankness. (3)
+  Update the `PLAN.md` sections that `UPDATE2.md` lists as no longer true
+  (2, 3, 6.5, 7.2, 8.4, 8.5, 8.6, 8.8, 9, 11) — `UPDATE2.md` wins over
+  `PLAN.md`, and its Finish section explicitly asks for this, so the earlier
+  "the spec must never be modified" note (which was about `ruff format`
+  mangling fenced blocks) does not block careful, targeted edits; no edit
+  reformats untouched text. Any other section found stale gets the same
+  treatment and is recorded here. (4) Update `PROGRESS.md` including "Needs
+  Windows check", stating plainly that nothing about Java on Windows is
+  confirmed until the CI build and a real disc have shown it. (5)
+  `tools/check.py` passes; the commit belongs to the runner (this session
+  must not touch git), like Phases 9 and 16.
+- Phase 22 implementation notes, recorded as the work landed. Item 1 (the
+  audit): three parallel read-only subagent audits (A+B, C, D+E) each cited
+  the implementation site and the covering test per item; all 21 ticked
+  UPDATE2 items (A1 to A6, B1 to B3, C1 to C4, D1 to D5, E1 to E3) came
+  back OK, and the cited test names and code sites were spot-checked
+  directly. The C audit's one "minor observation" (the A3 language filter)
+  was checked and is a false alarm: `audio_choice.py` does filter by
+  language. The A+B audit's four minor observations were resolved as
+  follows. (a) `tools/screenshots.py` has no dedicated A6 state diff: the
+  existing `video-more-popup` state renders through the real
+  `VideoPage._on_more_requested()` API, so the A6 brightness row appears in
+  it — no change needed. (b) `TOAST_MS = 2000` was not asserted anywhere:
+  added `test_toast_default_duration_is_two_seconds` to
+  `tests/test_overlay.py`. (c) The `button_text` default `"Close"` was not
+  asserted: `test_message_sets_title_and_detail` now pins it. (d)
+  `scanner.py` interpolated the raw `OSError` text into its two WARNING
+  lines, and an `OSError`'s text carries the full file name — which would
+  leak a full path into the log and break B2's rule on a rare failure
+  branch: both sites now log `exc.strerror` (or the exception class name)
+  instead, and the new
+  `test_an_unreadable_file_does_not_log_its_full_path` pins that no full
+  path reaches the log even when `read_bytes` raises. Item 2 (the
+  screenshots): `.venv/bin/python tools/screenshots.py` ran clean — 24
+  states at 100 and 125 percent, 48 PNGs, every one verified non-blank by
+  surface-pixel analysis (this session cannot view images). The more popup
+  at 800 x 500 was measured offscreen: content height 492, popup capped to
+  433, popup bottom 443 inside the window bottom 502, scroll range 0 to 59
+  — it fits and scrolls, exactly as the Finish item requires. The new
+  pinning test `test_more_popup_fits_and_scrolls_at_the_minimum_size` in
+  `tests/test_visual.py` asserts the geometry (all 9 tests in that file
+  pass). Item 3 (PLAN.md): the ten listed sections (2, 3, 6.5, 7.2, 8.4,
+  8.5, 8.6, 8.8, 9, 11) were updated, plus ten more found stale and given
+  the same targeted treatment, per the up-front decision: 4 (file layout:
+  `tiny_disc.py`, `audio_choice.py`, `fetch_java.py`, `mpv_stub.py`,
+  `surface.py`, `check_box.py`), 5.1 (`AudioStream.pid`), 5.2 (stream
+  block 1 carries the stream type and the PID), 6.1 (`PlayerBase` signals
+  and methods: `log_line`, `current_playlist`; no `edition_changed`), 6.2
+  (`log-file` is mpv's own log, not the app log), 6.6 (the BD-J notice
+  text), 7.3 (`winapi.short_path`), 7.4 (no `java_home`/`bdj_jar`
+  settings), 8.3 (the toast is an `OverlayWindow`), 10 (`*.jar` in the
+  banned suffixes). Every edit was targeted; no untouched text was
+  reformatted, and `ruff` was never run on PLAN.md. Item 4 (this file):
+  the Phase 22 notes, the "Needs Windows check" additions below and the
+  phase box. Item 5: `tools/check.py` passes with 923 tests; the commit
+  belongs to the runner.
 - Phase 21 implementation notes, recorded as the work landed. E1:
   `disc/tiny_disc.py` holds the UPDATE2 bytes verbatim behind a public
   `write(root)` that creates `BDMV/index.bdmv` and
@@ -1214,6 +1281,25 @@ or a real BD-J disc — the Java tree, the tiny disc's effect on libbluray
 and the trace marker are all faked or unverified; see "Needs Windows
 check".
 
+Phase 22, update final check, is complete: `.venv/bin/python tools/check.py`
+passes with 923 tests. All 21 ticked UPDATE2 items were audited against the
+code and their tests (three parallel read-only audits plus direct spot
+checks) and every one is confirmed; the audit's four minor observations were
+resolved — two new pinning tests (`test_toast_default_duration_is_two_seconds`,
+the `"Close"` default assertion), one verified non-issue (the screenshots
+tool renders the A6 row through the real page API), and one real fix: the
+scanner's two WARNING lines no longer interpolate the raw `OSError` text
+that carries the full file name, pinned by
+`test_an_unreadable_file_does_not_log_its_full_path`. The screenshots ran
+clean (24 states, 48 non-blank PNGs), and the more popup at 800 x 500 was
+measured to fit and scroll — content height 492 capped to 433, scroll range
+59 — with the new `test_more_popup_fits_and_scrolls_at_the_minimum_size`
+pinning it. PLAN.md's ten listed stale sections were updated, plus ten more
+found stale (4, 5.1, 5.2, 6.1, 6.2, 6.6, 7.3, 7.4, 8.3, 10), all targeted
+edits. PROGRESS.md now states plainly that nothing about Java on Windows is
+confirmed until the CI build and a real disc have shown it. The commit
+belongs to the runner.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1375,8 +1461,9 @@ check".
   at 100, 125 and 150 percent scaling: this session had no image viewing
   capability, so clipping, overlap, alignment and contrast were checked
   geometrically, not visually. The set was regenerated at the end of
-  Phase 16 after the Phase 15 appearance fixes; the visual check on a real
-  machine is still pending.
+  Phase 16 after the Phase 15 appearance fixes, and again at the end of
+  Phase 22 (48 PNGs, every one verified non-blank by pixel analysis only);
+  the visual check on a real machine is still pending.
 - The PyInstaller build itself (`WindowsBluRay.spec` on pyinstaller==6.22.3,
   Windows): that the Analysis collects the app and the lazy `mpv` import,
   that the Qt excludes break nothing in the frozen app, that the frozen UI
@@ -1445,3 +1532,20 @@ check".
   `bdj/` folders beside the exe, and that a source run without them reports
   SKIP; and that the redacted failure tail reads usefully on a real timeout
   (the tests only feed it stub log lines).
+
+- Phase 22, the final check, states plainly what the whole Java chain still
+  needs: **nothing about Java on Windows is confirmed until the CI build
+  and a real disc have shown it.** The pinned Temurin download, the libbluray
+  1.5.2 clone and compile, the bundled `java/` and `bdj/` folders beside the
+  exe, the `jvm.dll`-before-libmpv load order and a real BD-J menu starting
+  are covered by fakes and invented trees only (Phases 19 to 21, above);
+  the first real proof is the CI `build` job on a Windows runner, and the
+  second is a real BD-J disc on a real machine.
+- The Phase 22 items on a real machine: that the more popup's capped height
+  and scrollbar render correctly on real Windows at 100, 125 and 150 percent
+  scaling — the new pinning test measures offscreen geometry only, and the
+  scrolled popup's row backgrounds and scrollbar styling are a Windows
+  rendering question; and that the scanner's hardened OSError warnings
+  (`exc.strerror` instead of the raw exception text) read usefully in
+  `app.log` on a real unreadable file. The hardened logging itself is pure
+  Python and fully tested on Linux.

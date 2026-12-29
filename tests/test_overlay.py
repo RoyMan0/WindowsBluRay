@@ -91,6 +91,8 @@ def test_message_sets_title_and_detail(qtbot: QtBot) -> None:
     assert overlay.title == "Could not open the disc"
     assert overlay.detail == "Check that the disc is inserted."
     assert overlay.has_copy_button() is False  # only errors get the button
+    # UPDATE2 B1: set_message gained button_text, defaulting to "Close".
+    assert overlay._close_button.text() == "Close"
 
 
 def test_error_message_has_a_copy_button(qtbot: QtBot) -> None:
@@ -158,6 +160,14 @@ def test_toast_hides_after_its_duration(qtbot: QtBot) -> None:
     toast.show_message("Subtitles: Off", duration_ms=60)
     assert toast.isVisible()
     qtbot.waitUntil(lambda: not toast.isVisible(), timeout=3000)
+
+
+def test_toast_default_duration_is_two_seconds() -> None:
+    """A4: the toast shows for two seconds; the show/hide mechanism is
+    tested with a short duration, so the spec value is pinned here."""
+    from windowsbluray.ui.overlay import TOAST_MS
+
+    assert TOAST_MS == 2000
 
 
 def test_toast_restarting_resets_the_timer(qtbot: QtBot) -> None:

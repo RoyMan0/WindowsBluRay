@@ -116,7 +116,14 @@ def _read_playlists(bdmv: Path) -> tuple[list[tuple[str, bytes]], list[Title]]:
         try:
             data = path.read_bytes()
         except OSError as exc:
-            log.warning("playlist %s could not be read: %s", path.name, exc)
+            # UPDATE2 Finish: never the raw exception — an OSError carries
+            # the full file name in its text, and B2 keeps full paths out
+            # of the log. The file name alone (path.name) is fine.
+            log.warning(
+                "playlist %s could not be read: %s",
+                path.name,
+                exc.strerror or type(exc).__name__,
+            )
             continue
         raw.append((path.name, data))
         match = _PLAYLIST_RE.match(path.name)
@@ -146,7 +153,9 @@ def _read_index(bdmv: Path) -> bytes | None:
     try:
         return index_file.read_bytes()
     except OSError as exc:
-        log.warning("index.bdmv could not be read: %s", exc)
+        # UPDATE2 Finish: the strerror, never the raw OSError text — it
+        # carries the full path (UPDATE2 B2).
+        log.warning("index.bdmv could not be read: %s", exc.strerror or type(exc).__name__)
         return None
 
 
