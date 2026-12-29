@@ -218,7 +218,8 @@ def visible_titles(titles: tuple[Title, ...] | list[Title], show_all: bool = Fal
 
     Unless ``show_all``: hide titles under 120 seconds and drop duplicates
     with identical clips, keeping the lowest playlist number. If nothing is
-    left, return everything.
+    left, return everything. Titles without clips — the ones built from an
+    ISO's editions (FIXES B8) — are never duplicates of each other.
     """
     ordered = sorted(titles, key=lambda title: (-title.duration, title.playlist))
     if show_all:
@@ -228,8 +229,9 @@ def visible_titles(titles: tuple[Title, ...] | list[Title], show_all: bool = Fal
     for title in ordered:
         if title.duration < MIN_VISIBLE_SECONDS:
             continue
-        if title.clips in seen:
-            continue
-        seen.add(title.clips)
+        if title.clips:
+            if title.clips in seen:
+                continue
+            seen.add(title.clips)
         kept.append(title)
     return kept or list(ordered)

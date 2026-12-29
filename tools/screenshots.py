@@ -62,7 +62,7 @@ TRACKS = [
         "type": "audio",
         "lang": "en",
         "codec": "truehd",
-        "channels": "7.1",
+        "demux-channel-count": 8,
         "selected": True,
     },
     {"id": 3, "type": "audio", "lang": "de", "codec": "dts-hd-ma"},

@@ -22,7 +22,7 @@ from windowsbluray.ui.overlay import OverlayWindow
 from windowsbluray.ui.video_page import VideoPage
 
 AUDIO_TRACKS = [
-    {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "channels": "7.1"},
+    {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "demux-channel-count": 8},
     {"id": 2, "type": "audio", "lang": "de", "codec": "dts-hd-ma"},
     {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
     {"id": 5, "type": "sub", "lang": "fr", "codec": "hdmv-pgs"},

@@ -17,7 +17,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 9, final review
 - [x] Phase 10, fixes A
 - [x] Phase 11, fixes B1 to B6
-- [ ] Phase 12, fixes B7 to B11
+- [x] Phase 12, fixes B7 to B11
 - [ ] Phase 13, fixes C
 - [ ] Phase 14, fixes D
 - [ ] Phase 15, fixes E
@@ -392,6 +392,48 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   `main_window.py` about 533, past the 350 guideline for the reasons
   already recorded in Phases 3 and 6.
 
+- Phase 12 plan, decided up front: `FIXES.md` Part B items B7 to B11 only.
+  Same workflow as Phases 10 and 11: a failing test first, then the fix, then
+  the box in `FIXES.md` is ticked. B7 resolves `"auto"` in
+  `MainWindow._on_quality_selected` with `resolve_preset("auto",
+  winapi.on_battery())`, keeps `_auto_preset` in sync, and makes
+  `MpvPlayer.apply_quality` update the creation options as well, so a change
+  made before the first `attach` survives; both `MpvPlayer.__init__` and
+  `MainWindow.__init__` now consult the battery at startup. B8 connects
+  `editions_changed` in `MainWindow`: when the current disc has no titles
+  (an ISO), editions with a playlist and a duration become `Title` records
+  (a pure helper in `main_window.py`), the disc is refreshed on the home page
+  with them, and the home page shows "Titles appear after you start
+  playback" in the title-list area while the list is still empty. B9 makes
+  `scan()` leave playback properly first (via `_go_home`) and ignores
+  `disc_inserted` while the video page is showing. B10 adds a one-second
+  single-shot settings-save timer: volume (`volume_selected`) and brightness
+  (`subtitle_brightness_selected`, from the popup or the dialog) update
+  `Settings` at once and save 1 s after the last change, never on every step;
+  closing the window flushes the whole settings object anyway. B11 teaches
+  `track_menu.py` that mpv entries carry `demux-channel-count` and not
+  `channels`, and that DTS-HD MA/HR arrive as codec `dts` with the variant in
+  `codec-profile`; `pcm_bluray` shows as PCM. The playback info panel reuses
+  the same helpers. The wrong test data that used the invented `channels` key
+  (in `tests/test_track_menu.py`, `tests/test_stats.py` and
+  `tools/screenshots.py`) is corrected, not weakened.
+- Phase 12 decisions: B8 needed two small changes beyond the wiring.
+  `visible_titles` in `disc/scanner.py` dropped two ISO-derived titles as
+  "duplicates" because both carried the same *empty* clips tuple, so the
+  duplicate rule now only applies to titles that really have clips — parsed
+  titles always do, so folder and drive discs are unaffected (a scanner test
+  covers the new rule). And `HomePage._title_line` now leaves the chapter
+  count out when there is none, because the editions-built titles know no
+  chapters and "0 chapters" would be a lie; a home page test covers it. B10
+  routes the settings dialog's brightness slider through the same debounced
+  handler as the popup's, so no slider step ever writes the file; the dialog's
+  close still saves everything through its `finished` handler. B11 keeps the
+  old `dts-hd-ma`/`dts-hd-hr` codec ids in the name table (harmless) and adds
+  `pcm_bluray`; the playback info panel now imports the audio helpers from
+  `track_menu.py` instead of reading `channels` itself. `main_window.py` is
+  now about 621 lines and `mpv_player.py` about 567, past the 350 guideline
+  for the reasons already recorded in Phases 3, 5 and 6.
+
 ## Done
 
 All ten phases are complete and `.venv/bin/python tools/check.py` passes:
@@ -458,13 +500,38 @@ movie. The real libmpv behaviour behind B1, B2 and B4 (event order,
 `FILE_LOADED` delivery, track and pause persistence) still needs a Windows
 check; everything here runs against a stub.
 
+Phase 12, fixes B7 to B11, is complete: `.venv/bin/python tools/check.py`
+passes with 690 tests. Every item got a failing test first: B7 choosing
+"auto" now resolves against the battery state before it reaches the player,
+`MpvPlayer.apply_quality` also updates the creation options so a change made
+before the first playback survives the `attach`, and both `MpvPlayer` and
+`MainWindow` consult the battery at startup; B8 connects `editions_changed`,
+so an ISO disc builds its title list from the editions that arrive with the
+first playback and keeps it on the home page, while the home page shows
+"Titles appear after you start playback" until then (which needed
+`visible_titles` to stop treating two clip-less titles as duplicates, and the
+title row to omit an unknown chapter count instead of printing 0); B9
+`scan()` leaves playback properly first, so dropping another source mid-movie
+saves the right position, and an automatic insert event during playback is
+ignored; B10 volume and subtitle brightness are stored in `Settings` and
+written to the file 1 s after the last change, never on every slider step,
+and closing the window flushes them; B11 the audio rows read
+`demux-channel-count` instead of the invented `channels` key, name DTS-HD
+MA/HR from `codec-profile`, show `pcm_bluray` as PCM, and the playback info
+panel reuses the same helpers. The real mpv behaviour behind B7, B8 and B11
+(the battery state at startup, that `edition-list` arrives for a `bd://`
+title, the exact `codec-profile` strings) still needs a Windows check;
+everything here runs against stubs.
+
 ## Known issues
 
-- The exact shape of mpv's track-list entries is unconfirmed: whether they
-  carry `channels` and a `selected` flag. `track_menu.py` and `VideoPage`
-  read them defensively — unknown parts are left out of a row, and the
-  current track falls back to the last user choice when no entry is marked
-  selected. Needs a check against real playback; see "Needs Windows check".
+- The exact shape of mpv's track-list entries is partly unconfirmed: whether
+  they carry a `selected` flag. `track_menu.py` and `VideoPage` read them
+  defensively — unknown parts are left out of a row, and the current track
+  falls back to the last user choice when no entry is marked selected. Phase
+  12 B11 settled the channel question: entries carry `demux-channel-count`,
+  not `channels`, and the labels now read that. Needs a check against real
+  playback; see "Needs Windows check".
 - The full test suite prints `QObject::killTimer: Timers cannot be stopped
   from another thread` warnings. They come from the real `DriveMonitor`
   thread torn down in `tests/test_startup.py`, predate Phase 5, and are
@@ -516,6 +583,13 @@ check; everything here runs against a stub.
   for a `bd://` title (B2's read-time lookup), and that mpv carries mute,
   volume, pause and the track choice across `loadfile` calls (B4 resets
   pause and the tracks before every load and leaves the mute icon alone).
+- The Phase 12 assumptions behind real libmpv and Windows: that `edition-list`
+  arrives for an ISO loaded through `bd://` and its labels really look like
+  `title: 3 (01:52:10) (00800.mpls)` (B8's title list), that audio entries
+  carry `demux-channel-count` and a `codec-profile` whose DTS-HD MA/HR
+  strings contain `DTS-HD MA`/`DTS-HD HRA` (B11's labels), and that the
+  battery state read at startup matches the preset the ten-second power check
+  would pick (B7).
 - The section 6.2/6.3 video options on real hardware: `gpu-next`/`d3d11`/
   `d3d11va`, the `gpu`/`no` `safe_video` fallback, `ewa_lanczossharp` versus
   `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).

@@ -341,6 +341,13 @@ def test_visible_titles_drops_duplicates_keeping_lowest_playlist() -> None:
     assert [t.playlist for t in kept] == [800]
 
 
+def test_visible_titles_keeps_titles_with_unknown_clips() -> None:
+    """B8: the titles built from an ISO's editions carry no clips, and two
+    of them are not duplicates of each other."""
+    titles = (make_title(1, 1200.0, ()), make_title(800, 6730.0, ()))
+    assert [t.playlist for t in visible_titles(titles)] == [800, 1]
+
+
 def test_visible_titles_boundary_at_120_seconds() -> None:
     titles = (make_title(800, 120.0), make_title(801, 119.9))
     assert [t.playlist for t in visible_titles(titles)] == [800]

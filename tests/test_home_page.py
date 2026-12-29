@@ -18,7 +18,7 @@ from windowsbluray.disc.models import (
     Title,
     VideoStream,
 )
-from windowsbluray.ui.home_page import HomePage
+from windowsbluray.ui.home_page import TITLES_PENDING_MESSAGE, HomePage
 
 
 def make_title(
@@ -186,6 +186,18 @@ def test_title_line_shows_the_facts(qtbot: QtBot) -> None:
     assert "#00800" in line
 
 
+def test_title_line_omits_unknown_chapters(qtbot: QtBot) -> None:
+    """B8: the titles built from an ISO's editions carry no chapter
+    information, and an unknown part is left out, never shown as 0."""
+    home = make_home(qtbot)
+    home.set_disc(make_disc(titles=(make_title(playlist=800, chapters=0),)))
+    home._all_titles_button.click()
+    line = home._title_list.item(0).text()
+    assert "chapters" not in line
+    assert "2 h 14 min" in line
+    assert "#00800" in line
+
+
 def test_show_short_includes_short_titles(qtbot: QtBot) -> None:
     home = make_home(qtbot)
     home.set_disc(
@@ -211,6 +223,31 @@ def test_title_activated_emits_the_title(qtbot: QtBot) -> None:
     home.title_activated.connect(emitted.append)
     home._title_list.itemActivated.emit(home._title_list.item(0))
     assert emitted == [title]
+
+
+# --- Phase 12, FIXES B8: discs the scanner cannot list (ISO) ---------------
+
+
+def test_titles_pending_for_a_disc_without_titles(qtbot: QtBot) -> None:
+    """B8: an ISO shows why its title list is empty until playback starts."""
+    home = make_home(qtbot)
+    home.set_disc(make_disc(titles=()))
+    home._all_titles_button.click()
+    assert not home._title_list.isVisible()
+    assert home._titles_pending.isVisible()
+    assert home._titles_pending.text() == TITLES_PENDING_MESSAGE
+    assert not home._show_short.isVisible()
+
+
+def test_titles_pending_hides_when_there_are_titles(qtbot: QtBot) -> None:
+    home = make_home(qtbot)
+    home.set_disc(make_disc(titles=(make_title(),)))
+    home._all_titles_button.click()
+    assert not home._titles_pending.isVisible()
+    assert home._title_list.isVisible()
+    home._all_titles_button.click()  # collapsing hides both again
+    assert not home._titles_pending.isVisible()
+    assert not home._title_list.isVisible()
 
 
 # --- the drive picker -----------------------------------------------------

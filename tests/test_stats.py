@@ -27,7 +27,7 @@ VIDEO_TRACKS = [
         "type": "audio",
         "lang": "en",
         "codec": "truehd",
-        "channels": "7.1",
+        "demux-channel-count": 8,
         "selected": True,
     },
     {"id": 3, "type": "sub", "lang": "en"},
@@ -129,6 +129,26 @@ def test_format_stats_decoder_falls_back_to_software() -> None:
     state["video"] = {}
     state["video"]["hwdec"] = None
     assert dict(format_stats(state, Settings()))["Decoder"] == "Software"
+
+
+def test_format_stats_audio_reads_profiles_and_channel_counts() -> None:
+    """B11: the playback info panel uses the same label helpers as the
+    popup: the DTS-HD variant comes from the codec profile, the channels
+    from "demux-channel-count", and "pcm_bluray" shows as PCM."""
+    tracks = [
+        {
+            "id": 2,
+            "type": "audio",
+            "lang": "en",
+            "codec": "dts",
+            "codec-profile": "DTS-HD MA",
+            "demux-channel-count": 6,
+            "selected": True,
+        },
+        {"id": 3, "type": "audio", "lang": "de", "codec": "pcm_bluray", "demux-channel-count": 2},
+    ]
+    state = {"video": {}, "tracks": tracks, "playlist": None}
+    assert dict(format_stats(state, Settings()))["Audio"] == "DTS-HD MA · 5.1"
 
 
 def test_format_stats_output_hdr_and_passthrough() -> None:

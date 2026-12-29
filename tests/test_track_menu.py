@@ -24,7 +24,7 @@ from windowsbluray.ui.track_menu import (
 )
 
 AUDIO_TRACKS = [
-    {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "channels": "7.1"},
+    {"id": 1, "type": "audio", "lang": "en", "codec": "truehd", "demux-channel-count": 8},
     {"id": 2, "type": "audio", "lang": "de", "codec": "dts-hd-ma"},
     {"id": 3, "type": "video", "lang": "", "codec": "hevc"},
     {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
@@ -69,6 +69,36 @@ def test_channel_labels() -> None:
     assert channel_label(3) == ""  # an unusable count is left out
     assert channel_label(None) == ""
     assert channel_label(True) == ""
+
+
+# --- Phase 12, FIXES B11: audio names and channels from real mpv entries ----
+
+
+def test_dts_profile_names_the_hd_variant() -> None:
+    """B11: mpv reports DTS-HD MA and DTS-HD HR as codec "dts" plus a
+    "codec-profile"; a plain dts stays DTS."""
+    ma = {"id": 1, "type": "audio", "lang": "en", "codec": "dts", "codec-profile": "DTS-HD MA"}
+    hra = {"id": 2, "type": "audio", "lang": "en", "codec": "dts", "codec-profile": "DTS-HD HRA"}
+    plain = {"id": 3, "type": "audio", "lang": "en", "codec": "dts"}
+    assert track_label(ma, "audio") == "English · DTS-HD MA"
+    assert track_label(hra, "audio") == "English · DTS-HD HR"
+    assert track_label(plain, "audio") == "English · DTS"
+
+
+def test_pcm_bluray_shows_as_pcm() -> None:
+    """B11: Blu-ray PCM audio arrives as codec "pcm_bluray"."""
+    entry = {"id": 1, "type": "audio", "lang": "en", "codec": "pcm_bluray"}
+    assert track_label(entry, "audio") == "English · PCM"
+
+
+def test_channels_come_from_demux_channel_count() -> None:
+    """B11: mpv track entries carry "demux-channel-count", not "channels"."""
+    five = {"id": 1, "type": "audio", "lang": "en", "codec": "ac3", "demux-channel-count": 6}
+    stereo = {"id": 2, "type": "audio", "lang": "en", "codec": "aac", "demux-channel-count": 2}
+    odd = {"id": 3, "type": "audio", "lang": "en", "codec": "aac", "demux-channel-count": 3}
+    assert track_label(five, "audio") == "English · Dolby Digital · 5.1"
+    assert track_label(stereo, "audio") == "English · AAC · 2.0"
+    assert track_label(odd, "audio") == "English · AAC"  # an unusable count is left out
 
 
 def test_audio_row_matches_the_plan_example() -> None:

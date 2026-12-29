@@ -17,7 +17,7 @@ from windowsbluray.player.base import PlayerBase
 from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.overlay import OverlayWindow, no_focus
-from windowsbluray.ui.track_menu import channel_label, codec_name
+from windowsbluray.ui.track_menu import audio_channels, audio_codec_name, codec_name
 
 DASH = "—"
 
@@ -127,11 +127,13 @@ def format_stats(state: dict, settings: Settings) -> list[tuple[str, str]]:
     if audio is None:
         audio_value = DASH
     else:
+        # FIXES B11: the same label helpers as the track popups, so the
+        # panel and the popup never disagree about an audio track.
         parts = [
             part
             for part in (
-                codec_name(str(audio.get("codec") or "")),
-                channel_label(audio.get("channels")),
+                audio_codec_name(audio),
+                audio_channels(audio),
             )
             if part
         ]

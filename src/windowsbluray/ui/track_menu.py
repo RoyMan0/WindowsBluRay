@@ -83,6 +83,7 @@ _LANGUAGES = {
 }
 
 # mpv codec ids to display names. An unknown id is upper-cased and de-hyphenated.
+# FIXES B11: "pcm_bluray" is the codec Blu-ray PCM audio arrives as.
 _CODECS = {
     "truehd": "Dolby TrueHD",
     "dts-hd-ma": "DTS-HD MA",
@@ -102,6 +103,7 @@ _CODECS = {
     "pcm-s16": "PCM",
     "pcm-s16p": "PCM",
     "pcm-s32": "PCM",
+    "pcm_bluray": "PCM",
 }
 
 # Channel counts to speaker layouts, for track entries that carry a number.
@@ -134,6 +136,36 @@ def channel_label(value: object) -> str:
     return ""
 
 
+def audio_codec_name(entry: object) -> str:
+    """Display name of an audio track's codec, reading ``codec-profile``.
+
+    FIXES B11: mpv reports DTS-HD MA and DTS-HD HR both as codec ``dts``,
+    with the variant in ``codec-profile``; Blu-ray PCM arrives as
+    ``pcm_bluray``. A plain ``dts`` stays DTS.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    codec = str(entry.get("codec") or "")
+    if codec.lower() == "dts":
+        profile = str(entry.get("codec-profile") or "").upper()
+        if "DTS-HD MA" in profile:
+            return "DTS-HD MA"
+        if "DTS-HD HRA" in profile:
+            return "DTS-HD HR"
+    return codec_name(codec)
+
+
+def audio_channels(entry: object) -> str:
+    """Channel layout label of an audio track, or "" when unknown.
+
+    FIXES B11: mpv track entries carry ``demux-channel-count``, not
+    ``channels``.
+    """
+    if not isinstance(entry, dict):
+        return ""
+    return channel_label(entry.get("demux-channel-count"))
+
+
 def track_label(entry: object, kind: str) -> str:
     """One popup row label, e.g. ``English · Dolby TrueHD · 7.1`` (section 8.5).
 
@@ -148,10 +180,10 @@ def track_label(entry: object, kind: str) -> str:
         parts: list[str] = []
         if language:
             parts.append(language_name(language))
-        codec = codec_name(str(entry.get("codec") or ""))
+        codec = audio_codec_name(entry)
         if codec:
             parts.append(codec)
-        channels = channel_label(entry.get("channels"))
+        channels = audio_channels(entry)
         if channels:
             parts.append(channels)
         if not parts:

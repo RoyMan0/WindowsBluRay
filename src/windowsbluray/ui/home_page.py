@@ -32,6 +32,9 @@ from windowsbluray.ui import icons, theme
 NO_DISC_MESSAGE = "Insert a Blu-ray disc"
 SCANNING_MESSAGE = "Reading disc..."
 BDJ_NEEDS_JAVA = "This disc's menu needs Java. Use All titles instead."
+# FIXES B8: an ISO disc has no titles until the player loads it and the
+# editions arrive; until then the title list explains itself.
+TITLES_PENDING_MESSAGE = "Titles appear after you start playback"
 
 
 class HomePage(QWidget):
@@ -149,6 +152,13 @@ class HomePage(QWidget):
         self._title_list.setVisible(False)
         self._title_list.itemActivated.connect(self._on_title_activated)
         layout.addWidget(self._title_list)
+        # FIXES B8: shown instead of the list while a disc without titles
+        # (an ISO before its first playback) has nothing to list yet.
+        self._titles_pending = QLabel(TITLES_PENDING_MESSAGE)
+        self._titles_pending.setProperty("role", "secondary")
+        self._titles_pending.setWordWrap(True)
+        self._titles_pending.setVisible(False)
+        layout.addWidget(self._titles_pending)
         return page
 
     # --- public state -----------------------------------------------------
@@ -244,7 +254,10 @@ class HomePage(QWidget):
         if title.audio:
             audio = title.audio[0]
             parts.append(f"{audio.codec} {audio.channels}".strip())
-        parts.append(f"{len(title.chapters)} chapters")
+        if title.chapters:
+            # FIXES B8: titles built from an ISO's editions carry no chapter
+            # information; an unknown part is left out, never shown as 0.
+            parts.append(f"{len(title.chapters)} chapters")
         parts.append(f"#{title.playlist:05d}")
         return " · ".join(parts)
 
@@ -264,10 +277,14 @@ class HomePage(QWidget):
             self.drive_selected.emit(self._drives[index])
 
     def _on_all_titles_toggled(self, checked: bool) -> None:
-        self._title_list.setVisible(checked)
-        self._show_short.setVisible(checked)
         if checked:
             self._rebuild_list()
+        # FIXES B8: a disc without titles shows the pending message instead
+        # of an empty list; the "Show short titles" box needs titles too.
+        has_titles = bool(self._titles)
+        self._title_list.setVisible(checked and has_titles)
+        self._titles_pending.setVisible(checked and not has_titles)
+        self._show_short.setVisible(checked and has_titles)
 
     def _on_show_short_toggled(self, _checked: bool) -> None:
         self._rebuild_list()

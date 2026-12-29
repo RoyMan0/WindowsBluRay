@@ -13,7 +13,7 @@ from pathlib import Path
 import mpv_stub
 import pytest
 
-from windowsbluray import paths, runtime
+from windowsbluray import paths, runtime, winapi
 from windowsbluray.player.base import Edition, is_disc_menu
 from windowsbluray.player.mpv_player import MpvPlayer, parse_duration, parse_editions
 from windowsbluray.settings import Settings
@@ -115,6 +115,33 @@ def test_attach_applies_the_runtime_settings(player: MpvPlayer) -> None:
     assert stub.properties["sub-hdr-peak"] == "150"
     assert stub.properties["audio-spdif"] == ""  # passthrough off by default
     assert stub.properties["audio-exclusive"] == "no"
+
+
+def test_apply_quality_before_attach_updates_the_creation_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B7: a quality change made before the first playback must survive the
+    attach, or it is lost because there is no libmpv instance to apply it to."""
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    module = mpv_stub.install(monkeypatch)
+    p = MpvPlayer(Settings())
+    p.apply_quality("performance")  # before attach: there is no _m yet
+    p.attach(123)
+    stub = module.created[0]
+    assert stub.creation_options["scale"] == "bilinear"
+    assert stub.creation_options["cscale"] == "bilinear"
+    assert stub.creation_options["hdr-compute-peak"] == "no"
+
+
+def test_startup_preset_follows_the_battery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """B7: on battery at startup, "auto" resolves to performance from the
+    first creation options, without waiting for the ten-second power check."""
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    module = mpv_stub.install(monkeypatch)
+    p = MpvPlayer(Settings())  # quality defaults to "auto"
+    p.attach(123)
+    assert module.created[0].creation_options["scale"] == "bilinear"
 
 
 def test_attach_observes_every_property(player: MpvPlayer) -> None:

@@ -18,6 +18,7 @@ from pytestqt.qtbot import QtBot
 
 from windowsbluray import paths, winapi
 from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
+from windowsbluray.player.base import Edition
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
@@ -63,7 +64,12 @@ class StubMonitor(QObject):
         self.playing.append(playing)
 
 
-def make_disc(device: str = "/disc", disc_id: str = "abc123", name: str = "Test Disc") -> DiscInfo:
+def make_disc(
+    device: str = "/disc",
+    disc_id: str = "abc123",
+    name: str = "Test Disc",
+    titles: tuple[Title, ...] = (),
+) -> DiscInfo:
     return DiscInfo(
         kind=SourceKind.FOLDER,
         device=device,
@@ -72,9 +78,44 @@ def make_disc(device: str = "/disc", disc_id: str = "abc123", name: str = "Test 
         disc_id=disc_id,
         is_uhd=False,
         menu=MenuKind.HDMV,
+        titles=titles,
+        encrypted=False,
+    )
+
+
+def make_iso(disc_id: str = "iso123") -> DiscInfo:
+    """An ISO disc: the scanner cannot list its titles (section 5.4)."""
+    return DiscInfo(
+        kind=SourceKind.ISO,
+        device="/movie.iso",
+        root=None,
+        name="Movie",
+        disc_id=disc_id,
+        is_uhd=True,
+        menu=MenuKind.UNKNOWN,
         titles=(),
         encrypted=False,
     )
+
+
+def make_editions() -> list[Edition]:
+    return [
+        Edition(
+            index=0,
+            label="title: 1 (00:20:00) (00001.mpls)",
+            name="title: 1",
+            playlist=1,
+            duration=1200.0,
+        ),
+        Edition(
+            index=1,
+            label="title: 3 (01:52:10) (00800.mpls)",
+            name="title: 3",
+            playlist=800,
+            duration=6730.0,
+        ),
+        Edition(index=2, label="Disc Menu", name="Disc Menu", playlist=None, duration=None),
+    ]
 
 
 def make_title(playlist: int = 801) -> Title:
@@ -738,3 +779,220 @@ def test_power_timer_runs_while_the_window_runs(qtbot: QtBot, tmp_path: Path) ->
     assert win._power_timer.isActive()
     win.shutdown()
     assert not win._power_timer.isActive()
+
+
+# --- Phase 12, FIXES B7: the "auto" quality choice ----------------------------
+
+
+def test_auto_quality_is_resolved_before_the_player_sees_it(qtbot: QtBot, tmp_path: Path) -> None:
+    """B7: "auto" is resolved to the preset the power state asks for;
+    the player never sees the word "auto"."""
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._on_quality_selected("auto")
+    assert player.calls[-1] == ("apply_quality", ("quality",))  # on AC power
+    assert win._settings.quality == "auto"
+    assert win._auto_preset == "quality"
+
+
+def test_auto_quality_uses_the_battery_state(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win._on_quality_selected("auto")
+    assert player.calls[-1] == ("apply_quality", ("performance",))
+    assert win._auto_preset == "performance"
+
+
+def test_auto_quality_choice_is_not_applied_twice(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B7: the power timer must not re-apply what the choice already applied."""
+    win, player, _ = make_window(qtbot, tmp_path)
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win._on_quality_selected("auto")
+    win._sync_auto_quality()
+    assert sum(1 for call in player.calls if call[0] == "apply_quality") == 1
+
+
+def test_explicit_quality_choice_clears_the_auto_preset(qtbot: QtBot, tmp_path: Path) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._on_quality_selected("performance")
+    assert player.calls[-1] == ("apply_quality", ("performance",))
+    assert win._auto_preset is None
+
+
+def test_battery_state_counts_at_startup(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B7: a laptop on battery starts on the performance preset."""
+    monkeypatch.setattr(winapi, "on_battery", lambda: True)
+    win, _, _ = make_window(qtbot, tmp_path)
+    assert win._auto_preset == "performance"
+
+
+# --- Phase 12, FIXES B8: ISO titles come from the player's editions --------
+
+
+def test_iso_titles_come_from_the_editions(qtbot: QtBot, tmp_path: Path) -> None:
+    """B8: an ISO disc builds its title list from the editions that arrive
+    with the first playback, and keeps them on the home page."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_iso())
+    player.editions_changed.emit(make_editions())
+    assert win._disc is not None
+    assert win._disc.disc_id == "iso123"  # the same disc, now with titles
+    assert [title.playlist for title in win._disc.titles] == [1, 800]
+    assert "1 h 52 min" in win._home._facts.text()  # the longest title
+    win._home._all_titles_button.click()
+    assert win._home._title_list.count() == 2  # "Disc Menu" is not a title
+    assert not win._home._titles_pending.isVisible()
+
+
+def test_editions_do_not_replace_parsed_titles(qtbot: QtBot, tmp_path: Path) -> None:
+    """B8: a folder disc keeps the titles the scanner parsed."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_title(playlist=801),)))
+    player.editions_changed.emit(make_editions())
+    assert [title.playlist for title in win._disc.titles] == [801]
+
+
+def test_editions_without_a_disc_are_ignored(qtbot: QtBot, tmp_path: Path) -> None:
+    win, player, _ = make_window(qtbot, tmp_path)
+    player.editions_changed.emit(make_editions())
+    assert win._disc is None
+
+
+def test_titles_from_editions_skip_incomplete_entries() -> None:
+    """B8: only editions with a playlist and a duration become titles."""
+    editions = [
+        Edition(index=0, label="t", name="t", playlist=5, duration=None),
+        Edition(index=1, label="t", name="t", playlist=None, duration=60.0),
+        Edition(index=2, label="t", name="t", playlist=7, duration=60.0),
+        "not an edition",
+    ]
+    titles = main_window._titles_from_editions(editions)
+    assert [title.playlist for title in titles] == [7]
+    assert titles[0].duration == 60.0
+
+
+# --- Phase 12, FIXES B9: opening another source during playback --------------
+
+
+def test_scan_during_playback_leaves_playback_first(qtbot: QtBot, tmp_path: Path) -> None:
+    """B9: dropping another source while a movie plays would replace the
+    current disc without stopping, so the wrong position would be saved.
+    ``scan()`` leaves playback properly first."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player, position=1000.0)
+    win.scan("/other")
+    assert win._stack.currentIndex() == 0  # the home page is showing again
+    assert player.called("stop")
+    assert win._resume_timer.isActive() is False
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 1000.0  # the saved position is the right one
+    assert mon.scan_requests == ["/other"]
+
+
+def test_disc_inserted_is_ignored_during_playback(qtbot: QtBot, tmp_path: Path) -> None:
+    """B9: an automatic insert event must not interrupt the movie."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    mon.scan_requests.clear()
+    mon.disc_inserted.emit("F:\\")
+    assert mon.scan_requests == []
+    assert win._stack.currentIndex() == 1  # still on the video page
+    assert player.called("stop") is False
+
+
+def test_scan_without_playback_scans_normally(qtbot: QtBot, tmp_path: Path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.scan("/disc")
+    assert mon.scan_requests == ["/disc"]
+    assert win._stack.currentIndex() == 0
+
+
+# --- Phase 12, FIXES B10: slider values are remembered ----------------------
+
+
+def test_volume_is_stored_and_saved_after_a_second(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B10: the volume slider updates ``Settings`` and the file is saved
+    1 s after the last change, not on every step of the slider."""
+    saves: list[int] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: saves.append(1))
+    win, player, _ = make_window(qtbot, tmp_path)
+    slider = win._video.bottom_bar._volume_slider
+    slider.setValue(60)
+    slider.setValue(50)
+    slider.setValue(40)
+    assert win._settings.volume == 40
+    assert player.calls[-1] == ("set_volume", (40,))
+    assert saves == []  # the steps alone never save
+    qtbot.waitUntil(lambda: len(saves) == 1, timeout=3000)
+
+
+def test_volume_is_saved_when_closing(qtbot: QtBot, tmp_path: Path) -> None:
+    """B10: closing the window flushes a pending volume change."""
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._video.bottom_bar._volume_slider.setValue(35)
+    win.close()
+    saved = json.loads((paths.data_dir() / "settings.json").read_text())
+    assert saved["volume"] == 35
+
+
+def test_volume_keys_update_the_stored_value(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B10: the Up/Down volume keys go through the same storage."""
+    saves: list[int] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: saves.append(1))
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._video._change_volume(-25)  # 100 -> 75
+    assert win._settings.volume == 75
+    assert player.calls[-1] == ("set_volume", (75,))
+    qtbot.waitUntil(lambda: len(saves) == 1, timeout=3000)
+
+
+def test_subtitle_brightness_is_stored_and_saved(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B10: the brightness slider in the subtitle popup updates ``Settings``
+    and saves 1 s after the last change."""
+    saves: list[int] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: saves.append(1))
+    win, player, _ = make_window(qtbot, tmp_path)
+    popup = win._video.subtitle_popup
+    popup.set_subtitles([{"id": 4, "type": "sub", "lang": "en"}], 4, 150)
+    assert popup.brightness_slider is not None
+    popup.brightness_slider.setValue(300)
+    popup.brightness_slider.setValue(400)
+    assert win._settings.subtitle_brightness == 400
+    assert player.calls[-1] == ("set_subtitle_brightness", (400,))
+    assert saves == []
+    qtbot.waitUntil(lambda: len(saves) == 1, timeout=3000)
+
+
+def test_dialog_brightness_is_not_saved_on_every_step(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B10: the settings dialog's brightness slider also saves 1 s after the
+    last change, and the dialog's close saves whatever is pending."""
+    saves: list[int] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: saves.append(1))
+    win, player, _ = make_window(qtbot, tmp_path)
+    win._home.settings_requested.emit()
+    assert win._settings_dialog is not None
+    win._settings_dialog._brightness_slider.setValue(200)
+    win._settings_dialog._brightness_slider.setValue(500)
+    assert win._settings.subtitle_brightness == 500
+    assert saves == []
+    win._settings_dialog.close()  # closing saves the pending change
+    assert saves == [1]

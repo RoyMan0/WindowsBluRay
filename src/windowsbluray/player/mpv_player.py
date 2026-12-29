@@ -14,7 +14,7 @@ import time
 from collections import deque
 from typing import Any
 
-from windowsbluray import errors, runtime
+from windowsbluray import errors, runtime, winapi
 from windowsbluray.player import options as mpv_options
 from windowsbluray.player.base import Edition, PlayerBase, initial_state
 from windowsbluray.settings import Settings
@@ -136,7 +136,13 @@ class MpvPlayer(PlayerBase):
 
         self._mpv_module = mpv
         self._settings = settings
-        preset = "performance" if safe_video else mpv_options.resolve_preset(settings.quality)
+        # FIXES B7: "auto" resolves with the battery state at startup, so the
+        # first creation options already match what the power check expects.
+        preset = (
+            "performance"
+            if safe_video
+            else mpv_options.resolve_preset(settings.quality, winapi.on_battery())
+        )
         self._options: dict[str, str] = mpv_options.base_options(settings, safe_video)
         self._options.update(mpv_options.quality_options(preset))
         self._m = None
@@ -435,6 +441,11 @@ class MpvPlayer(PlayerBase):
         except ValueError:
             log.warning("unknown quality preset %r", preset)
             return
+        # FIXES B7: keep the creation options up to date as well. A change
+        # made before the first attach has no libmpv instance to apply to,
+        # and without this the next MPV(...) would be built with the old
+        # preset and the change would be lost.
+        self._options.update(preset_options)
         self._apply_all(preset_options)
 
     def set_passthrough(self, enabled: bool) -> None:

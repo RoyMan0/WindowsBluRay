@@ -7,11 +7,16 @@ home page's and the video page's intent signals to player calls, resolves
 keys through ``keymap`` on the video page, and saves the playback position
 every five seconds and on pause, stop and close. Phase 6 added the settings
 dialog, the one-time HDR hint, "subtitles on by default", "start with disc
-menu" and the power-based "auto" quality check every ten seconds.
+menu" and the power-based "auto" quality check every ten seconds. Phase 12
+added the ISO title list built from the player's editions, leaving playback
+properly before scanning another source, the debounced saving of volume and
+subtitle brightness, and resolving the "auto" quality choice against the
+battery state.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 
 from PySide6.QtCore import QEvent, QPoint, QTimer
@@ -35,7 +40,7 @@ from windowsbluray import winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, Title
 from windowsbluray.player import options as mpv_options
-from windowsbluray.player.base import PlayerBase
+from windowsbluray.player.base import Edition, PlayerBase
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
@@ -52,6 +57,7 @@ MIN_WIDTH = 800
 MIN_HEIGHT = 500
 RESUME_SAVE_INTERVAL_MS = 5000  # progress is saved every five seconds
 POWER_CHECK_INTERVAL_MS = 10_000  # the power state is checked every ten seconds
+SETTINGS_SAVE_INTERVAL_MS = 1000  # FIXES B10: settings save 1 s after the last change
 
 
 def _same_root(left: str, right: str) -> bool:
@@ -93,6 +99,35 @@ def _default_subtitle(tracks: list, preferred: str) -> int | None:
     return fallback
 
 
+def _titles_from_editions(editions: list) -> tuple[Title, ...]:
+    """Title rows built from mpv editions for a disc with no parsed titles.
+
+    FIXES B8: an ISO is not parsed by the scanner, so its titles arrive from
+    the player's ``edition-list`` (section 6.5). Only editions with a
+    playlist and a duration become titles; ``Disc Menu`` and unknown entries
+    are left out. Pure, so the mapping is testable without a player.
+    """
+    titles: list[Title] = []
+    for edition in editions:
+        if not isinstance(edition, Edition) or edition.playlist is None:
+            continue
+        if edition.duration is None:
+            continue
+        titles.append(
+            Title(
+                playlist=edition.playlist,
+                duration=edition.duration,
+                clips=(),
+                chapters=(),
+                angles=1,
+                video=(),
+                audio=(),
+                subtitles=(),
+            )
+        )
+    return tuple(titles)
+
+
 class MainWindow(QMainWindow):
     """The application window: the home page and the playback screen."""
 
@@ -116,13 +151,22 @@ class MainWindow(QMainWindow):
         self._settings_dialog: SettingsDialog | None = None
         self._subs_applied = False
         # The preset the player started with, so "auto" only applies a change.
-        self._auto_preset = mpv_options.resolve_preset(self._settings.quality)
+        # FIXES B7: the battery state counts at startup, exactly as it does
+        # in MpvPlayer's creation options, so the first power check agrees.
+        self._auto_preset = mpv_options.resolve_preset(self._settings.quality, winapi.on_battery())
         self._resume_timer = QTimer(self)
         self._resume_timer.setInterval(RESUME_SAVE_INTERVAL_MS)
         self._resume_timer.timeout.connect(self._save_progress)
         self._power_timer = QTimer(self)
         self._power_timer.setInterval(POWER_CHECK_INTERVAL_MS)
         self._power_timer.timeout.connect(self._sync_auto_quality)
+        # FIXES B10: slider changes (volume, subtitle brightness) are stored
+        # at once but only written to the file 1 s after the last one, so a
+        # drag does not save on every step. Closing the window saves anyway.
+        self._settings_timer = QTimer(self)
+        self._settings_timer.setSingleShot(True)
+        self._settings_timer.setInterval(SETTINGS_SAVE_INTERVAL_MS)
+        self._settings_timer.timeout.connect(self._save_settings_file)
         self._build_ui()
         self._connect()
         self._restore_geometry()
@@ -173,11 +217,11 @@ class MainWindow(QMainWindow):
         video.forward_10_requested.connect(lambda: self._player.seek_by(10))
         video.prev_chapter_requested.connect(lambda: self._player.chapter_step(-1))
         video.next_chapter_requested.connect(lambda: self._player.chapter_step(1))
-        video.volume_selected.connect(self._player.set_volume)
+        video.volume_selected.connect(self._on_volume_selected)
         video.mute_requested.connect(self._on_mute_requested)
         video.audio_selected.connect(self._player.set_audio)
         video.subtitle_selected.connect(self._player.set_subtitle)
-        video.subtitle_brightness_selected.connect(self._player.set_subtitle_brightness)
+        video.subtitle_brightness_selected.connect(self._on_brightness_selected)
         video.deinterlace_selected.connect(self._on_deinterlace_selected)
         video.quality_selected.connect(self._on_quality_selected)
         video.fullscreen_requested.connect(self._toggle_fullscreen)
@@ -195,6 +239,7 @@ class MainWindow(QMainWindow):
         self._player.paused_changed.connect(self._on_paused_changed)
         self._player.tracks_changed.connect(self._on_tracks_changed)
         self._player.chapters_changed.connect(video.set_chapters)
+        self._player.editions_changed.connect(self._on_editions_changed)
         self._player.menu_active_changed.connect(video.set_menu_active)
         self._player.video_info_changed.connect(self._maybe_hdr_hint)
         self._player.buffering_changed.connect(video.set_buffering)
@@ -217,6 +262,7 @@ class MainWindow(QMainWindow):
     def shutdown(self) -> None:
         self._resume_timer.stop()
         self._power_timer.stop()
+        self._settings_timer.stop()
         self._monitor.stop()
         self._player.stop()
         self._player.shutdown()
@@ -252,6 +298,11 @@ class MainWindow(QMainWindow):
     # --- scanning ----------------------------------------------------------
 
     def scan(self, path: str) -> None:
+        # FIXES B9: dropping a folder or ISO while a movie plays replaces the
+        # current disc without stopping, so the wrong position would be
+        # saved under the new disc's id. Leave playback properly first.
+        if self._stack.currentWidget() is self._video:
+            self._go_home()
         self._home.set_scanning(True)
         self._monitor.request_scan(path)
 
@@ -273,6 +324,8 @@ class MainWindow(QMainWindow):
         self._home.set_disc(None)
 
     def _on_disc_inserted(self, drive: str) -> None:
+        if self._stack.currentWidget() is self._video:
+            return  # FIXES B9: an automatic insert must not interrupt playback
         self.scan(drive)
 
     def _on_disc_removed(self, drive: str) -> None:
@@ -362,8 +415,21 @@ class MainWindow(QMainWindow):
         save_settings(self._settings)
 
     def _on_quality_selected(self, preset: str) -> None:
+        """Apply a quality choice (FIXES B7).
+
+        ``"auto"`` is resolved with the current battery state before it
+        reaches the player, which only knows Quality and Performance, and
+        ``_auto_preset`` follows it so the ten-second power check does not
+        apply the same preset twice.
+        """
         self._settings.quality = preset
-        self._player.apply_quality(preset)
+        if preset == "auto":
+            resolved = mpv_options.resolve_preset("auto", winapi.on_battery())
+            self._auto_preset = resolved
+            self._player.apply_quality(resolved)
+        else:
+            self._auto_preset = None
+            self._player.apply_quality(preset)
         save_settings(self._settings)
 
     def _on_passthrough_changed(self, enabled: bool) -> None:
@@ -372,8 +438,20 @@ class MainWindow(QMainWindow):
         self._video.set_passthrough(enabled)
         save_settings(self._settings)
 
-    def _on_brightness_changed(self, nits: int) -> None:
+    def _on_volume_selected(self, volume: int) -> None:
+        """FIXES B10: remember the volume; the file is saved 1 s later."""
+        self._settings.volume = int(volume)
+        self._player.set_volume(int(volume))
+        self._settings_timer.start()  # restarts the single-shot timer
+
+    def _on_brightness_selected(self, nits: int) -> None:
+        """FIXES B10: remember the subtitle brightness from the popup or
+        the dialog; the file is saved 1 s after the last change."""
+        self._settings.subtitle_brightness = int(nits)
         self._player.set_subtitle_brightness(int(nits))
+        self._settings_timer.start()
+
+    def _save_settings_file(self) -> None:
         save_settings(self._settings)
 
     def _on_menu_pointer(self, pos: QPoint, is_click: bool) -> None:
@@ -424,10 +502,24 @@ class MainWindow(QMainWindow):
         dialog.quality_selected.connect(self._on_quality_selected)
         dialog.deinterlace_selected.connect(self._on_deinterlace_selected)
         dialog.passthrough_changed.connect(self._on_passthrough_changed)
-        dialog.brightness_changed.connect(self._on_brightness_changed)
+        dialog.brightness_changed.connect(self._on_brightness_selected)
         dialog.finished.connect(lambda _result: save_settings(self._settings))
         self._settings_dialog = dialog
         dialog.show()
+
+    def _on_editions_changed(self, editions: list) -> None:
+        """FIXES B8: an ISO disc has no titles until the player loads it.
+
+        The editions that arrive with the first playback become the title
+        list, kept on the home page so "All titles" works afterwards. A disc
+        whose titles the scanner already parsed keeps them.
+        """
+        if self._disc is None or self._disc.titles:
+            return
+        titles = _titles_from_editions(editions)
+        if not titles:
+            return
+        self.show_disc(dataclasses.replace(self._disc, titles=titles))
 
     def _on_tracks_changed(self, tracks: list) -> None:
         """Render the tracks, and turn subtitles on once per session (8.8)."""
