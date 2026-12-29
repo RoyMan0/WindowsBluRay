@@ -447,6 +447,8 @@ class MainWindow(QMainWindow):
     def _on_disc_removed(self, drive: str) -> None:
         # FIXES C4: the drive no longer holds a disc, so it leaves the picker.
         self._drive_discs = [d for d in self._drive_discs if not _same_root(d, drive)]
+        if self._scanning_path is not None and _same_root(self._scanning_path, drive):
+            self._scanning_path = None  # the next disc in this drive is a new one
         if self._disc is not None and _same_root(self._disc.device, drive):
             self._disc = None
             self._home.set_disc(None)

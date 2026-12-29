@@ -171,9 +171,15 @@ def short_path(path: str) -> str:
     """
     if not _IS_WINDOWS or _kernel32 is None:
         return path
-    buffer = ctypes.create_unicode_buffer(260)
-    if _kernel32.GetShortPathNameW(path, buffer, len(buffer)):
-        return buffer.value
+    size = 260
+    for _attempt in range(2):
+        buffer = ctypes.create_unicode_buffer(size)
+        length = _kernel32.GetShortPathNameW(path, buffer, size)
+        if length == 0:
+            return path
+        if length < size:
+            return buffer.value
+        size = length  # too small: Windows returned the length it needs
     return path
 
 

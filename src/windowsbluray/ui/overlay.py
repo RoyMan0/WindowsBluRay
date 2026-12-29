@@ -202,6 +202,9 @@ class Toast(OverlayWindow):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        # The attribute only covers widgets of one window; the toast is a
+        # window of its own, so Windows itself must let the clicks through.
+        self.setWindowFlag(Qt.WindowType.WindowTransparentForInput)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(
             theme.SPACING * 2, theme.SPACING, theme.SPACING * 2, theme.SPACING

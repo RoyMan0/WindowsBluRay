@@ -58,3 +58,24 @@ def test_style_title_bar_survives_a_dwm_failure(monkeypatch: pytest.MonkeyPatch)
 def test_module_imports_everywhere() -> None:
     # The point of the fallbacks: importing winapi never fails.
     assert winapi._IS_WINDOWS is (sys.platform == "win32")
+
+
+class _FakeKernel32:
+    """GetShortPathNameW returns the needed length when the buffer is small."""
+
+    def __init__(self, result: str) -> None:
+        self._result = result
+
+    def GetShortPathNameW(self, _path: str, buffer: object, size: int) -> int:  # noqa: N802
+        if len(self._result) + 1 > size:
+            return len(self._result) + 1
+        buffer.value = self._result  # type: ignore[attr-defined]
+        return len(self._result)
+
+
+@pytest.mark.parametrize("length", [20, 900])
+def test_short_path_handles_long_results(monkeypatch: pytest.MonkeyPatch, length: int) -> None:
+    result = "C:\\" + "A" * length
+    monkeypatch.setattr(winapi, "_IS_WINDOWS", True)
+    monkeypatch.setattr(winapi, "_kernel32", _FakeKernel32(result), raising=False)
+    assert winapi.short_path("C:\\Müller") == result

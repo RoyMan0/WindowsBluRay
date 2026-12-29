@@ -37,6 +37,7 @@ jobs:
     name: build (Windows)
     needs: test
     runs-on: windows-latest
+    timeout-minutes: 30  # a Java machine that hangs must not hold the runner
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

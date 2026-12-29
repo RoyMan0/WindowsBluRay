@@ -32,9 +32,19 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture(autouse=True)
 def clean_java_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Java state lives in module globals; every test starts fresh."""
+    """The Java state lives in module globals; every test starts fresh.
+
+    CI also runs these tests on real Windows. The invented DLLs are empty
+    files there too, so loading one is always faked; the tests about loading
+    put their own fakes on top.
+    """
     monkeypatch.setattr(runtime, "_java_ready", False)
     monkeypatch.setattr(runtime, "_java_error", "")
+    monkeypatch.setattr(runtime, "_jvm_dll", None)
+    monkeypatch.setattr(runtime, "_dll_directories", [])
+    monkeypatch.setattr(runtime, "_load_errors", {})
+    monkeypatch.setattr(os, "add_dll_directory", lambda path: object(), raising=False)
+    monkeypatch.setattr(runtime.ctypes, "WinDLL", lambda path, **kwargs: object(), raising=False)
 
 
 @pytest.fixture
@@ -193,8 +203,9 @@ def test_non_ascii_path_uses_the_short_form(
 def test_non_ascii_path_without_an_ascii_short_form_disables_java(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On this machine ``short_path`` returns its input, so a path that
-    is not plain ASCII stays unusable."""
+    """A drive without short names returns the path unchanged, so a path
+    that is not plain ASCII stays unusable."""
+    monkeypatch.setattr(winapi, "short_path", lambda path: path)
     base = tmp_path / "Café"
     base.mkdir()
     monkeypatch.setattr(paths, "app_dir", lambda: base)
@@ -209,6 +220,40 @@ def test_non_ascii_path_without_an_ascii_short_form_disables_java(
     assert rows["Java menus"].error == (
         "Move the app to a folder whose name has only English letters."
     )
+
+
+def test_bdj_data_folders_exist_before_the_short_form_is_asked_for(
+    app_dir: Path,
+    fake_libmpv: Path,
+    java_tree: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows only knows a short form for a folder that exists. On the first
+    run in an account with an accented name, the data folders were not there
+    yet, so Java was reported as unusable."""
+    monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "Müller"))
+
+    def fake_short(path: str) -> str:
+        return "C:\\SHORT~1" if Path(path).is_dir() else path
+
+    monkeypatch.setattr(winapi, "short_path", fake_short)
+    prepare(Settings())
+    assert runtime.java_ready() is True
+    assert (tmp_path / "Müller" / "bdj" / "persistent").is_dir()
+    assert (tmp_path / "Müller" / "bdj" / "cache").is_dir()
+
+
+def test_unwritable_bdj_data_folder_does_not_stop_the_app(
+    app_dir: Path, fake_libmpv: Path, java_tree: tuple[Path, Path], data_dir: Path
+) -> None:
+    """A file where the folder should be: no Java menus, but the app starts."""
+    data_dir.mkdir(parents=True)
+    (data_dir / "bdj").write_text("in the way", encoding="utf-8")
+    assert prepare(Settings()) == fake_libmpv
+    assert runtime.java_ready() is False
+    rows = {row.name: row for row in status(Settings())}
+    assert rows["Java menus"].error
 
 
 def _fake_windows(monkeypatch: pytest.MonkeyPatch, app_dir: Path) -> None:

@@ -153,6 +153,9 @@ def test_toast_takes_no_focus_and_lets_clicks_pass(qtbot: QtBot) -> None:
     assert flags & Qt.WindowType.FramelessWindowHint
     assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
     assert toast.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    # The attribute only works inside one window. A toast is its own window,
+    # so Windows needs the flag to hand the click to the video window.
+    assert flags & Qt.WindowType.WindowTransparentForInput
 
 
 def test_toast_hides_after_its_duration(qtbot: QtBot) -> None:

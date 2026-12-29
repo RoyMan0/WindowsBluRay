@@ -160,6 +160,15 @@ def _setup_java() -> None:
     if found is None:
         return
     java, bdj = found
+    # The data folders must exist first: Windows only knows a short form for
+    # a folder that is there.
+    roots = paths.data_dir() / "bdj"
+    try:
+        for folder in (roots / "persistent", roots / "cache"):
+            folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        _java_error = f"The disc data folder could not be created: {exc.strerror}"
+        return
     resolved: dict[str, str] = {}
     for name, text in _java_env_items(java, bdj):
         value = _ascii_value(text)
@@ -170,8 +179,6 @@ def _setup_java() -> None:
             value += "\\"  # libbluray treats a folder without it as a file
         resolved[name] = value
     os.environ.update(resolved)
-    for key in ("LIBBLURAY_PERSISTENT_ROOT", "LIBBLURAY_CACHE_ROOT"):
-        Path(resolved[key]).mkdir(parents=True, exist_ok=True)
     if sys.platform == "win32" and not _load_jvm(java):
         return
     _java_ready = True

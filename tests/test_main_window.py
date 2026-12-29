@@ -1588,3 +1588,13 @@ def test_a_different_source_is_scanned_while_one_is_in_flight(qtbot: QtBot, tmp_
     win.scan("E:\\")
     win.scan("F:\\")
     assert mon.scan_requests == ["E:\\", "F:\\"]
+
+
+def test_a_disc_swapped_during_a_scan_is_scanned(qtbot: QtBot, tmp_path: Path) -> None:
+    """Ejecting during a scan ends the wait for it, so the next disc in the
+    same drive is scanned instead of being taken for the first one."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    win.scan("E:\\")
+    mon.disc_removed.emit("E:\\")
+    mon.disc_inserted.emit("E:\\")
+    assert mon.scan_requests == ["E:\\", "E:\\"]
