@@ -41,7 +41,7 @@ There are no other runtime dependencies. Use the standard library and `ctypes` f
 
 - URL: `https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-dev-x86_64-20261210-git-afd386480c.7z`
 - SHA-256: `9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5`
-- Contains `libmpv-2.dll` at the archive root.
+- Contains `libmpv-2.dll` at the archive root. Its libbluray is version 1.5.2, which the Java files must match (`UPDATE2.md` Part C).
 - The archive uses BCJ2 compression. `py7zr` **cannot** extract it. Use the `7z` program.
 - That project keeps only its 30 newest releases, so this URL will eventually stop working. The fetch script needs a `--latest` option (section 11).
 
@@ -52,7 +52,7 @@ There are no other runtime dependencies. Use the standard library and `ctypes` f
 These were checked in the source code of mpv 0.42 and libbluray. Follow them even if they contradict what you remember.
 
 1. **mpv has disc menus now.** Version 0.42 added the `bd://menu` URL, the `discnav` command and the `disc-menu-active` property.
-2. **Two kinds of menu.** HDMV menus work with libmpv alone. BD-J (Java) menus also need a Java runtime *and* a file named `libbluray-j2se-<version>.jar`, which the pinned build does not include. Without both, mpv logs a warning and plays the main title instead.
+2. **Two kinds of menu.** HDMV menus work with libmpv alone. BD-J (Java) menus also need a Java runtime *and* a file named `libbluray-j2se-<version>.jar`, which the pinned build does not include. Without both, mpv logs a warning and plays the main title instead. From phase 19 on, the release includes both (`UPDATE2.md`).
 3. **Menus work only when playback started with `bd://menu`.** `discnav menu` does nothing after `bd://longest` or `bd://mpls/...`. To open the menu later, load `bd://menu` again.
 4. **Blu-ray subtitles are images.** Their brightness is `image-subs-hdr-peak`. The option `sub-hdr-peak` affects only text subtitles. Set both from one slider. Both accept 10 to 10000 and affect HDR output only.
 5. **Embed with `wid`, not the render API.** `vo=gpu-next` and its HDR output need mpv to own its window. Do not use `MpvRenderContext`, `QOpenGLWidget` or `vo=libmpv`.
@@ -566,6 +566,15 @@ Copy this list into `PROGRESS.md` as checkboxes. After each phase: `tools/check.
 - **Phase 14, fixes D.** `FIXES.md` Part D, items D1 to D6: Windows and packaging.
 - **Phase 15, fixes E.** `FIXES.md` Part E, items E1 to E8: appearance.
 - **Phase 16, fixes final check.** `FIXES.md`, section Finish. Also confirm in the code that every ticked item is really fixed and has a test.
+
+**Phases 17 to 22 are the second update.** `UPDATE2.md` is their specification, including how to work. Read its introduction first. Where it differs from this plan, it wins. Tick each item there when it is done.
+
+- **Phase 17, update A.** `UPDATE2.md` Part A, items A1 to A6: disc menu subtitles, descriptive audio, track names, brightness slider.
+- **Phase 18, update B.** `UPDATE2.md` Part B, items B1 to B3: message and timing while a disc opens.
+- **Phase 19, update C.** `UPDATE2.md` Part C, items C1 to C4: fetch and build the Java files.
+- **Phase 20, update D.** `UPDATE2.md` Part D, items D1 to D5: Java disc menus in the app.
+- **Phase 21, update E.** `UPDATE2.md` Part E, items E1 to E3: self-test for Java, documents.
+- **Phase 22, update final check.** `UPDATE2.md`, section Finish.
 
 `docs/WINDOWS_TESTING.md` covers, as checkboxes with expected results: first start; unencrypted folder; ISO; drive insert and eject; encrypted disc without libraries (friendly error); user-installed libraries found; HDMV menu by keyboard and mouse at 100, 125 and 150 percent scaling; BD-J disc fallback; resume after restart; 1080i content; HDR movie with Windows HDR on and off; Dolby Vision on SDR; subtitle brightness; passthrough to a receiver; fullscreen on each of two monitors; snapping; overlays following the window; battery and power switching; sleep and wake; ejecting during playback.
 

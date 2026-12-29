@@ -22,6 +22,12 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 14, fixes D
 - [x] Phase 15, fixes E
 - [x] Phase 16, fixes final check
+- [ ] Phase 17, update A
+- [ ] Phase 18, update B
+- [ ] Phase 19, update C
+- [ ] Phase 20, update D
+- [ ] Phase 21, update E
+- [ ] Phase 22, update final check
 
 ## Decisions
 

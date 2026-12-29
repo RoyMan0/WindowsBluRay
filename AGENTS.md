@@ -22,6 +22,6 @@ You are building a Windows 11 Blu-ray player. **`PLAN.md` is the full specificat
 
 - This repository will become public. Never write real names, email addresses, usernames, hostnames, IP addresses, home-directory paths, tokens or keys into any file or commit message.
 - Never commit or download `KEYDB.cfg`, AACS keys, `libaacs`, `libbdplus` or MakeMKV files. Never add links to them. The app only detects files the user already installed.
-- Never commit DLLs, EXEs or disc content.
+- Never commit DLLs, EXEs, JARs, a Java runtime or disc content.
 - Never change git `user.name`, `user.email` or remotes. **Never run `git push`.** The owner reviews and pushes.
 - Do not use `sudo` or install system packages. Work only inside this folder.
