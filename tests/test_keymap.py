@@ -78,6 +78,15 @@ def test_escape_leaves_fullscreen() -> None:
     assert resolve(Qt.Key.Key_Escape, NO_MOD, False, True) == Action.EXIT_FULLSCREEN
 
 
+def test_escape_in_a_menu_leaves_fullscreen_first() -> None:
+    """UPDATE3 C1: with a menu active, Esc in full screen leaves full
+    screen; otherwise it stays the menu ``prev``. Backspace does not
+    change: it is always the menu ``prev`` while a menu is active."""
+    assert resolve(Qt.Key.Key_Escape, NO_MOD, True, True) == Action.EXIT_FULLSCREEN
+    assert resolve(Qt.Key.Key_Escape, NO_MOD, True, False) == Action.MENU_PREV
+    assert resolve(Qt.Key.Key_Backspace, NO_MOD, True, True) == Action.MENU_PREV
+
+
 def test_control_m_opens_the_disc_menu() -> None:
     assert resolve(Qt.Key.Key_M, CTRL, False, False) == Action.OPEN_DISC_MENU
     assert resolve(Qt.Key.Key_M, CTRL, True, False) == Action.MENU_MENU

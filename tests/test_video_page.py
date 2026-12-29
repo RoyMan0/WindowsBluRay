@@ -314,6 +314,80 @@ def test_no_pointer_forwarding_outside_menu_mode(qtbot: QtBot) -> None:
     assert events == []  # moves only matter while a menu is active
 
 
+def test_menu_move_interval_is_thirty_ms() -> None:
+    """UPDATE3 C3 pins the interval: at most one mouse-move per 30 ms."""
+    assert video_page.MENU_MOVE_INTERVAL_MS == 30
+
+
+def test_menu_moves_are_throttled_and_the_last_arrives(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE3 C3: a real mouse caused 6372 moves in four minutes, each a
+    synchronous call on the UI thread. While a menu is active at most one
+    move is forwarded per interval; moves inside the window are coalesced
+    and the timer sends the last position."""
+    monkeypatch.setattr(video_page, "MENU_MOVE_INTERVAL_MS", 200)
+    page = make_page(qtbot)
+    page.set_menu_active(True)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 10))  # the first goes at once
+    page.surface.pointer_moved.emit(QPoint(20, 20))  # waiting
+    page.surface.pointer_moved.emit(QPoint(30, 30))  # replaces the waiting one
+    assert events == [(QPoint(10, 10), False)]
+    qtbot.wait(600)  # past the 200 ms window and the idle restart after it
+    assert events == [(QPoint(10, 10), False), (QPoint(30, 30), False)]
+    assert not page._menu_move_timer.isActive()  # nothing waits any more
+
+
+def test_click_sends_a_waiting_move_first(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """C3: a click first sends the move that is still waiting, then the
+    click itself."""
+    monkeypatch.setattr(video_page, "MENU_MOVE_INTERVAL_MS", 200)
+    page = make_page(qtbot)
+    page.set_menu_active(True)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 10))  # sent at once
+    page.surface.pointer_moved.emit(QPoint(20, 20))  # waiting
+    page.surface.pointer_clicked.emit(QPoint(30, 30))
+    assert events == [
+        (QPoint(10, 10), False),
+        (QPoint(20, 20), False),
+        (QPoint(30, 30), True),
+    ]
+
+
+def test_menu_close_drops_a_waiting_move(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """C3: a waiting move never crosses the end of the menu."""
+    monkeypatch.setattr(video_page, "MENU_MOVE_INTERVAL_MS", 200)
+    page = make_page(qtbot)
+    page.set_menu_active(True)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 10))  # sent at once
+    page.surface.pointer_moved.emit(QPoint(20, 20))  # waiting
+    page.set_menu_active(False)
+    qtbot.wait(400)
+    assert events == [(QPoint(10, 10), False)]
+    assert not page._menu_move_timer.isActive()
+
+
+def test_stop_playback_drops_a_waiting_move(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """C3: leaving the screen drops the waiting move too."""
+    monkeypatch.setattr(video_page, "MENU_MOVE_INTERVAL_MS", 200)
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.set_menu_active(True)
+    events: list[tuple] = []
+    page.menu_pointer_requested.connect(lambda pos, click: events.append((pos, click)))
+    page.surface.pointer_moved.emit(QPoint(10, 10))  # sent at once
+    page.surface.pointer_moved.emit(QPoint(20, 20))  # waiting
+    page.stop_playback()
+    qtbot.wait(400)
+    assert events == [(QPoint(10, 10), False)]
+
+
 def test_surface_click_closes_a_popup_instead_of_pausing(qtbot: QtBot) -> None:
     page = make_page(qtbot)
     page.start_playback("D")

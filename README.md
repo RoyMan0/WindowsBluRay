@@ -78,8 +78,9 @@ A single click on the video toggles pause; a double-click goes fullscreen
 without also pausing.
 
 While a disc menu is active, the arrow keys move the menu cursor, Enter
-selects, and Esc or Backspace goes back. F1 to F4 press the red, green,
-yellow and blue buttons of a remote, which Java disc menus often use.
+selects, and Esc or Backspace goes back — in full screen, Esc leaves full
+screen first. F1 to F4 press the red, green, yellow and blue buttons of a
+remote, which Java disc menus often use.
 Play/pause, volume, chapters, fullscreen and the track keys keep working.
 
 ## Encrypted discs

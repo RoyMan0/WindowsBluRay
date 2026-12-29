@@ -467,7 +467,7 @@ Font `Segoe UI Variable`, then `Segoe UI`, then the system font. Sizes: 28 disc 
 | Left / Right | back / forward 10 s | menu left / right |
 | Up / Down | volume +5 / -5 | menu up / down |
 | Enter | nothing | menu select |
-| Esc | leave fullscreen, otherwise nothing | menu `prev` |
+| Esc | leave fullscreen, otherwise nothing | leave fullscreen, otherwise menu `prev` (`UPDATE3.md` C1) |
 | Backspace | go to home page | menu `prev` |
 | PageUp / PageDown | previous / next chapter | same |
 | F, F11, double-click | fullscreen | F and F11 only |

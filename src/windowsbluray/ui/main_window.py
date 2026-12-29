@@ -18,7 +18,9 @@ during the shutdown, before the player is stopped, so the close looks
 immediate while a disc opens. Phase 24 (UPDATE3 Part B) prepares a drive
 disc in the background when a scan puts it on the home page, takes the
 prepared disc over when the expected button is pressed, and parks it —
-paused and open — when the user goes back.
+paused and open — when the user goes back. Phase 25 (UPDATE3 Part C) goes
+back to the disc menu with ``discnav menu`` when the playback started with
+it, instead of opening the disc again.
 """
 
 from __future__ import annotations
@@ -69,6 +71,10 @@ MIN_HEIGHT = 500
 RESUME_SAVE_INTERVAL_MS = 5000  # progress is saved every five seconds
 POWER_CHECK_INTERVAL_MS = 10_000  # the power state is checked every ten seconds
 SETTINGS_SAVE_INTERVAL_MS = 1000  # FIXES B10: settings save 1 s after the last change
+# UPDATE3 C2: after "discnav menu" was sent from a playback that started
+# with the menu, the app waits five seconds; if no menu became active and
+# the playlist did not change, the menu is loaded again the old way.
+MENU_NAV_TIMEOUT_MS = 5000
 # UPDATE2 D5: a disc's Java program can hang while it is being stopped, so
 # the shutdown is given eight seconds before the process ends anyway.
 SHUTDOWN_WATCHDOG_S = 8.0
@@ -222,6 +228,15 @@ class MainWindow(QMainWindow):
         self._settings_timer.setSingleShot(True)
         self._settings_timer.setInterval(SETTINGS_SAVE_INTERVAL_MS)
         self._settings_timer.timeout.connect(self._save_settings_file)
+        # UPDATE3 C2: whether the current playback's file has loaded, and the
+        # single-shot wait after a "discnav menu" that checks whether the
+        # disc menu actually came back before reloading it.
+        self._file_loaded = False
+        self._menu_nav_playlist: int | None = None
+        self._menu_nav_timer = QTimer(self)
+        self._menu_nav_timer.setSingleShot(True)
+        self._menu_nav_timer.setInterval(MENU_NAV_TIMEOUT_MS)
+        self._menu_nav_timer.timeout.connect(self._on_menu_nav_timeout)
         # UPDATE2 D5: the watchdog thread of the last shutdown, if any.
         self._shutdown_thread: threading.Thread | None = None
         self._shutdown_done = False
@@ -474,6 +489,10 @@ class MainWindow(QMainWindow):
             # let go. An ejected disc can make the prepared file fail; that
             # is not an error for the user (UPDATE3 A3 keeps it quiet).
             self._player.stop()
+            # UPDATE3 C2: the disc is gone, so a waiting "discnav menu"
+            # check is cancelled with it.
+            self._menu_nav_timer.stop()
+            self._menu_nav_playlist = None
         self._refresh_drive_picker()
 
     def _on_drive_selected(self, drive: str) -> None:
@@ -506,6 +525,11 @@ class MainWindow(QMainWindow):
         self._last_tracks = []
         self._audio_choice_done = False
         self._user_chosen_audio = False
+        # UPDATE3 C2: the new file has not loaded yet, and starting a
+        # playback cancels a waiting "discnav menu" check.
+        self._file_loaded = False
+        self._menu_nav_timer.stop()
+        self._menu_nav_playlist = None
         self._video.set_stats_source(self._player, self._settings)
         self._player.load_disc(info.device, target, start)
         winapi.keep_awake(True)  # FIXES C2: the PC stays awake while it plays
@@ -541,6 +565,11 @@ class MainWindow(QMainWindow):
             return
         self._save_progress()
         self._resume_timer.stop()
+        # UPDATE3 C2: leaving the page cancels a waiting "discnav menu"
+        # check, and the next playback starts without a loaded file.
+        self._menu_nav_timer.stop()
+        self._menu_nav_playlist = None
+        self._file_loaded = False
         if self._can_park():
             self._player.park()
         else:
@@ -611,8 +640,34 @@ class MainWindow(QMainWindow):
         self._home.set_resume(entry.position if entry is not None else None)
 
     def _on_disc_menu_during_play(self) -> None:
-        """Disc menu during playback saves the position, then loads bd://menu."""
+        """Disc menu during playback saves the position first.
+
+        UPDATE3 C2: when the current playback started with ``menu`` and its
+        file has loaded, ``discnav menu`` goes back to the disc menu without
+        opening the disc again, so that is what happens; a single wait then
+        reloads the menu the old way if no menu came back. Any other
+        playback loads ``bd://menu`` as before.
+        """
         self._save_progress()
+        if self._play_target == "menu" and self._file_loaded:
+            self._menu_nav_playlist = self._player.current_playlist()
+            self._player.menu_command("menu")
+            self._menu_nav_timer.start()
+            return
+        self._play("menu", 0.0)
+
+    def _on_menu_nav_timeout(self) -> None:
+        """UPDATE3 C2: the wait after ``discnav menu`` is over. The menu is
+        loaded again only when no menu became active and the playlist did
+        not change; leaving the page or starting something else has already
+        cancelled the check by stopping this timer."""
+        if self._stack.currentWidget() is not self._video:
+            return
+        state = self._player.snapshot()
+        if state.get("menu_active"):
+            return  # discnav menu worked
+        if self._player.current_playlist() != self._menu_nav_playlist:
+            return  # something else is playing now
         self._play("menu", 0.0)
 
     def _on_ended(self) -> None:
@@ -623,7 +678,9 @@ class MainWindow(QMainWindow):
     def _on_file_loaded(self) -> None:
         """FIXES C2/C7: FILE_LOADED confirms the movie is playing, so the
         awake request is held there too (B1 sets the position there).
-        UPDATE2 B1: the "Opening the disc" message ends here."""
+        UPDATE2 B1: the "Opening the disc" message ends here. UPDATE3 C2:
+        the flag lets the disc-menu fast path run."""
+        self._file_loaded = True
         if self._stack.currentWidget() is self._video:
             winapi.keep_awake(True)
         self._video.opening_finished()

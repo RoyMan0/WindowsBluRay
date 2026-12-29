@@ -67,9 +67,11 @@ def resolve(
     """Map a key event to the ``Action`` it should trigger.
 
     ``menu_active`` selects the disc-menu rows of the table in section 8.6;
-    ``fullscreen`` only matters for Escape, which leaves fullscreen and does
-    nothing otherwise. Control changes only the meaning of M (Ctrl+M opens the
-    disc menu). An unbound key gives ``None``.
+    ``fullscreen`` matters for Escape: with a menu active it leaves full
+    screen first (UPDATE3 C1), otherwise Escape leaves full screen and does
+    nothing when the window is not full screen. Control changes only the
+    meaning of M (Ctrl+M opens the disc menu). An unbound key gives
+    ``None``.
     """
     control = _has_control(modifiers)
     if key == Qt.Key.Key_Space:
@@ -105,6 +107,11 @@ def resolve(
             return Action.MENU_DOWN
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             return Action.MENU_SELECT
+        if key == Qt.Key.Key_Escape and fullscreen:
+            # UPDATE3 C1: in full screen, Esc leaves full screen first;
+            # many menus ignore discnav prev, so the user could not get
+            # out of full screen with it.
+            return Action.EXIT_FULLSCREEN
         if key in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
             return Action.MENU_PREV
         # UPDATE2 D4: F1 to F4 press the remote's colour buttons; the names

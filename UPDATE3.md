@@ -86,9 +86,9 @@ Tests must cover each button in each state (nothing prepared, opening, ready, pa
 - When playback started with `bd://menu`, `discnav menu` goes back to the disc menu without opening the disc again. When it started with another target, that command does nothing.
 - In four minutes, one user's mouse caused 6372 `mouse-move` commands. Each is a synchronous call on the UI thread.
 
-- [ ] **C1. Esc leaves full screen first.** In `keymap.resolve`, with a menu active: Esc in full screen gives `EXIT_FULLSCREEN`; otherwise it stays menu `prev`. Backspace does not change. Correct the tests of this key, `PLAN.md` 8.6 and `README.md`.
-- [ ] **C2. Back to the disc menu without waiting.** In `_on_disc_menu_during_play`, when the current playback started with `menu` and its file has loaded, save the position and send `menu_command("menu")`. If after 5 seconds no menu is active and `current_playlist()` is still the same, load `menu` as today. Leaving the page or starting something else cancels this check.
-- [ ] **C3. Fewer mouse messages.** In `VideoPage`, forward at most one `mouse-move` every 30 ms while a menu is active. The last position must always arrive: a timer sends it. A click first sends a waiting move, then the click. Drop a waiting move when the menu closes.
+- [x] **C1. Esc leaves full screen first.** In `keymap.resolve`, with a menu active: Esc in full screen gives `EXIT_FULLSCREEN`; otherwise it stays menu `prev`. Backspace does not change. Correct the tests of this key, `PLAN.md` 8.6 and `README.md`.
+- [x] **C2. Back to the disc menu without waiting.** In `_on_disc_menu_during_play`, when the current playback started with `menu` and its file has loaded, save the position and send `menu_command("menu")`. If after 5 seconds no menu is active and `current_playlist()` is still the same, load `menu` as today. Leaving the page or starting something else cancels this check.
+- [x] **C3. Fewer mouse messages.** In `VideoPage`, forward at most one `mouse-move` every 30 ms while a menu is active. The last position must always arrive: a timer sends it. A click first sends a waiting move, then the click. Drop a waiting move when the menu closes.
 
 ## Part D: reports from testers (phase 26)
 

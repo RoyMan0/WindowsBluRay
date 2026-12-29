@@ -42,6 +42,10 @@ log = logging.getLogger(__name__)
 
 HIDE_AFTER_MS = 2500  # controls hide after 2.5 s without mouse movement
 RECENT_LOG_LINES = 50  # warn and error lines kept for the BD-J notice
+# UPDATE3 C3: a real mouse caused 6372 mouse-move commands in four minutes,
+# each a synchronous call on the UI thread. While a menu is active at most
+# one move is forwarded per interval; the timer sends the last position.
+MENU_MOVE_INTERVAL_MS = 30
 
 # UPDATE2 B1: the disc can take about a minute to open, with nothing on screen
 # to explain it. The opening message shows only after half a second, so a fast
@@ -113,6 +117,12 @@ class VideoPage(QWidget):
         self._chapter_titles: list[str] = []
         self._last_track: dict[str, int | None] = {"audio": None, "sub": None}
         self._menu_active = False
+        # UPDATE3 C3: the mouse-move throttle of an active disc menu.
+        self._pending_menu_move: QPoint | None = None
+        self._menu_move_timer = QTimer(self)
+        self._menu_move_timer.setSingleShot(True)
+        self._menu_move_timer.setInterval(MENU_MOVE_INTERVAL_MS)
+        self._menu_move_timer.timeout.connect(self._on_menu_move_timeout)
         self._deinterlace = settings.deinterlace
         self._quality = settings.quality
         self._error_open = False
@@ -241,6 +251,7 @@ class VideoPage(QWidget):
         self.bottom_bar.set_chapters([])
         self._menu_active = False
         self.surface.set_menu_mode(False)
+        self._drop_pending_menu_move()  # UPDATE3 C3: a new session starts clean
         self.surface.set_cursor_hidden(False)
         self.stats_panel.hide()
         self._start_opening()  # UPDATE2 B1: the disc may take a minute to open
@@ -252,6 +263,7 @@ class VideoPage(QWidget):
         self._opening = False  # UPDATE2 B1: leaving the screen ends the message
         self._opening_show_timer.stop()
         self._opening_elapsed_timer.stop()
+        self._drop_pending_menu_move()  # UPDATE3 C3: a waiting move never leaves
         self.close_popups()
         for overlay in self._all_overlays():
             overlay.hide()
@@ -342,6 +354,8 @@ class VideoPage(QWidget):
         if active:
             self.close_popups()
             self.bottom_bar.hide()  # it would cover the menu buttons
+        else:
+            self._drop_pending_menu_move()  # UPDATE3 C3: nothing waits on
 
     def set_passthrough(self, enabled: bool) -> None:
         self.bottom_bar.set_passthrough(enabled)
@@ -461,12 +475,44 @@ class VideoPage(QWidget):
 
     def _on_surface_pointer_moved(self, pos: QPoint) -> None:
         self._activity()
-        if self._menu_active:
-            self.menu_pointer_requested.emit(pos, False)
+        if not self._menu_active:
+            return
+        # UPDATE3 C3: at most one move per interval reaches the player. The
+        # first move of a quiet window goes at once and starts the cooldown;
+        # moves inside the window only replace the pending one.
+        self._pending_menu_move = pos
+        if not self._menu_move_timer.isActive():
+            self._flush_menu_move()
+            self._menu_move_timer.start()
 
     def _on_surface_pointer_clicked(self, pos: QPoint) -> None:
-        if self._menu_active:
-            self.menu_pointer_requested.emit(pos, True)
+        if not self._menu_active:
+            return
+        # UPDATE3 C3: a click first sends the move that is still waiting,
+        # then the click itself.
+        self._flush_menu_move()
+        self.menu_pointer_requested.emit(pos, True)
+
+    def _flush_menu_move(self) -> None:
+        """Send the waiting mouse-move, if one is waiting (UPDATE3 C3)."""
+        pos = self._pending_menu_move
+        if pos is None:
+            return
+        self._pending_menu_move = None
+        self.menu_pointer_requested.emit(pos, False)
+
+    def _on_menu_move_timeout(self) -> None:
+        """UPDATE3 C3: the cooldown is over, so the last position must
+        always arrive: a waiting move is sent now."""
+        if self._pending_menu_move is None:
+            return
+        self._flush_menu_move()
+        self._menu_move_timer.start()
+
+    def _drop_pending_menu_move(self) -> None:
+        """UPDATE3 C3: a waiting move never crosses the end of the menu."""
+        self._pending_menu_move = None
+        self._menu_move_timer.stop()
 
     # --- popups --------------------------------------------------------------
 

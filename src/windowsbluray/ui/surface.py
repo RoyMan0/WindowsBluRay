@@ -5,8 +5,8 @@ and is never reparented afterwards, because that changes the window handle.
 Mouse events go to this Qt widget, because mpv disables input on its embedded
 window: outside a disc menu a single click toggles playback — delayed by the
 double-click interval so a double-click does not also pause — and a
-double-click goes fullscreen, while a menu being active forwards every move
-and click to the disc menu instead.
+double-click goes fullscreen, while a menu being active forwards clicks and
+throttled moves (UPDATE3 C3) to the disc menu instead.
 """
 
 from __future__ import annotations

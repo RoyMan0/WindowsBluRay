@@ -637,6 +637,148 @@ def test_disc_menu_during_play_saves_then_loads_the_menu(qtbot: QtBot, tmp_path:
     assert entry.position == 3735.0
 
 
+def count_loads(player: FakePlayer) -> int:
+    return sum(1 for call in player.calls if call[0] == "load_disc")
+
+
+def test_disc_menu_from_a_menu_playback_uses_discnav_menu(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE3 C2: when the playback started with ``menu`` and its file has
+    loaded, "Disc menu" sends ``discnav menu`` instead of opening the disc
+    again, after saving the position."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    start_with_position(win, player)
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    assert ("menu_command", ("menu", None, None)) in player.calls
+    assert count_loads(player) == 1  # the disc was not opened again
+    assert win._menu_nav_timer.isActive()
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0
+
+
+def test_disc_menu_fallback_reloads_the_menu_after_the_wait(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: after the wait no menu is active and the playlist is unchanged,
+    so the menu is loaded again the old way."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    qtbot.waitUntil(lambda: count_loads(player) == 2, timeout=2000)
+    assert player.loaded == ("/disc", "menu", 0.0)
+
+
+def test_disc_menu_no_fallback_when_the_menu_became_active(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: ``discnav menu`` worked — a menu is active — so nothing reloads."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    player.state["menu_active"] = True
+    qtbot.wait(200)
+    assert count_loads(player) == 1
+
+
+def test_disc_menu_no_fallback_when_the_playlist_changed(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: the playlist changed while waiting, so the old menu is not
+    loaded over whatever is playing now."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    player.state["playlist"] = 802  # the menu command did something else
+    qtbot.wait(200)
+    assert count_loads(player) == 1
+
+
+def test_disc_menu_before_the_file_loaded_reloads_the_menu(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: the fast path needs the file to have loaded; before that the
+    menu is loaded the old way."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()  # no mark_loaded(): the disc is still opening
+    win._video.menu_requested.emit()
+    assert count_loads(player) == 2
+    assert player.loaded == ("/disc", "menu", 0.0)
+    assert not win._menu_nav_timer.isActive()
+
+
+def test_leaving_the_page_cancels_the_menu_check(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: leaving the page cancels the check; nothing loads afterwards."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    win._go_home()
+    assert not win._menu_nav_timer.isActive()
+    qtbot.wait(200)
+    assert count_loads(player) == 1
+
+
+def test_starting_something_else_cancels_the_menu_check(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: starting a movie cancels the check; the menu is not loaded
+    over it afterwards."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    win._on_play()  # a movie start cancels the check
+    assert player.loaded == ("/disc", "longest", 0.0)
+    qtbot.wait(200)
+    assert count_loads(player) == 2
+
+
+def test_disc_removal_cancels_the_menu_check(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: the disc is gone, so the check is cancelled with it."""
+    monkeypatch.setattr(main_window, "MENU_NAV_TIMEOUT_MS", 60)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_menu()
+    player.mark_loaded()
+    player.state["playlist"] = 801
+    win._video.menu_requested.emit()
+    mon.disc_removed.emit("/disc")
+    assert not win._menu_nav_timer.isActive()
+    qtbot.wait(200)
+    assert count_loads(player) == 1
+
+
 def test_resume_disabled_hides_the_button_and_skips_saving(qtbot: QtBot, tmp_path: Path) -> None:
     resume = ResumeStore(tmp_path / "resume.json")
     resume.record("abc123", 800, 3735.0, 8040.0, "Test")

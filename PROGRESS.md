@@ -30,11 +30,62 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 22, update final check
 - [x] Phase 23, ready discs A
 - [x] Phase 24, ready discs B
-- [ ] Phase 25, ready discs C
+- [x] Phase 25, ready discs C
 - [ ] Phase 26, ready discs D
 - [ ] Phase 27, ready discs final check
 
 ## Decisions
+
+- Phase 25 plan, decided up front: `UPDATE3.md` Part C items C1 to C3 only,
+  each with a failing test first, then the fix, then the box in `UPDATE3.md`
+  is ticked. C1: in `keymap.resolve` with a menu active, Esc in full screen
+  gives `EXIT_FULLSCREEN`, otherwise it stays menu `prev`; Backspace does not
+  change. The test table of this key, `PLAN.md` 8.6 and `README.md` are
+  corrected (`docs/WINDOWS_TESTING.md`'s Esc scenarios are left to Phase 27,
+  whose Finish section names them). C2: in `_on_disc_menu_during_play`, when
+  the current playback started with `menu` (`_play_target == "menu"`) and its
+  file has loaded (a new `_file_loaded` flag, set on `file_loaded`, cleared
+  on every `_play` and on `_go_home`), save the position and send
+  `menu_command("menu")` instead of reloading; a single-shot 5 s timer
+  (`MENU_NAV_TIMEOUT_MS`) then reloads `menu` the old way only when no menu is
+  active (`snapshot()["menu_active"]`) and `current_playlist()` is unchanged.
+  Leaving the page (`_go_home`), starting something else (`_play`) and a
+  disc removal (`_on_disc_removed`) cancel the check by stopping the timer.
+  C3: `VideoPage` forwards at most one `mouse-move` per 30 ms
+  (`MENU_MOVE_INTERVAL_MS`) while a menu is active: the first move of a quiet
+  window goes at once and starts a cooldown; moves inside the cooldown only
+  replace one pending position, and the cooldown timer sends it, so the last
+  position always arrives; a click first sends a waiting move, then the
+  click; a waiting move is dropped when the menu closes (`set_menu_active`
+  off and `stop_playback`). The existing forwarding tests keep passing
+  unchanged: a single move still goes at once and a click without a waiting
+  move sends only the click.
+- Phase 25 implementation notes, recorded as the work landed. C1: the new
+  Escape branch sits inside the menu-active branch of `keymap.resolve`,
+  before the `MENU_PREV` row, so Backspace and non-fullscreen Escape keep
+  their meaning; the key table's Escape row still resolves with
+  `fullscreen=False` and a new test covers both dimensions. C2: the fast
+  path needs `_play_target == "menu"` and the new `_file_loaded` flag, set
+  in `_on_file_loaded` and cleared in `_play` and `_go_home`; the five-second
+  wait is a single-shot `QTimer` (`MENU_NAV_TIMEOUT_MS`, which the tests
+  shrink to 60 ms before the window is built), and its handler reloads `menu`
+  only when the video page still shows, `snapshot()["menu_active"]` is false
+  and `current_playlist()` equals the playlist saved when the command went
+  out. Besides the two cancellations the item names, a disc removal cancels
+  the check too, because B7 already lets the player go there. The eight new
+  tests cover the fast path (with the position saved and no second `load_disc`),
+  the fallback reload, no fallback when the menu became active, no fallback
+  when the playlist changed, the reload when the file had not loaded yet, and
+  the three cancellations. C3: the throttle keeps one pending position and a
+  single-shot 30 ms cooldown timer; the first move of a quiet window goes at
+  once and starts the cooldown, later moves only replace the pending one, the
+  timeout sends it and starts a new cooldown (so emissions stay at least one
+  interval apart), a click flushes the waiting move before the click, and
+  `_drop_pending_menu_move()` runs when the menu closes, when a session
+  starts and when the screen is left. The five new tests shrink the interval
+  to 200 ms so the windows are deterministic; the two existing forwarding
+  tests pass unchanged. `tools/check.py` passes with 1031 tests; the commit
+  belongs to the runner.
 
 - Phase 24 plan, decided up front: `UPDATE3.md` Part B items B1 to B10 only,
   each with a failing test first, then the fix, then the box in `UPDATE3.md`
@@ -1521,6 +1572,27 @@ ready state; the parked flow is additionally tested through `_go_home` →
 property names and the hidden prepared video page lean on real libmpv and a
 real disc; see "Needs Windows check". The commit belongs to the runner.
 
+Phase 25, ready discs C, is complete: `.venv/bin/python tools/check.py`
+passes with 1031 tests. Every UPDATE3 Part C item got a failing test first,
+then the fix, then its box in `UPDATE3.md` was ticked. C1 Esc in a menu
+leaves full screen first — `keymap.resolve` gives `EXIT_FULLSCREEN` for
+Escape only when a menu is active and the window is full screen, Backspace
+stays the menu `prev`, and the key tests, `PLAN.md` 8.6 and `README.md` are
+corrected (`docs/WINDOWS_TESTING.md`'s Esc scenarios belong to Phase 27's
+Finish list). C2 the disc-menu fast path: when the playback started with
+`menu` and its file has loaded, "Disc menu" saves the position and sends
+`discnav menu` instead of opening the disc again, and a five-second wait
+reloads the menu the old way only when no menu became active and the
+playlist did not change; leaving the page, starting something else and a
+disc removal cancel the check. C3 the menu mouse throttle: at most one
+`mouse-move` per 30 ms reaches the player while a menu is active, the last
+position always arrives through the cooldown timer, a click first sends a
+waiting move, and a waiting move is dropped when the menu closes, a session
+starts or the screen is left. The real behaviour behind C2 and C3 — that
+`discnav menu` really returns to the menu of a `bd://menu` opening, and how
+the 30 ms throttle feels on a real menu — leans on the UPDATE3 facts and
+real hardware; see "Needs Windows check". The commit belongs to the runner.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1795,3 +1867,13 @@ real disc; see "Needs Windows check". The commit belongs to the runner.
   line (B7); and how long a second opening of the same disc really takes, the
   number the `disc prepared in N.N s` line reports (B10). All of it is stubbed
   on the Linux dev machine, which has no libmpv, no drive and no disc.
+- The Phase 25 items on a real machine: that `discnav menu` really goes back
+  to the disc menu of a playback that started with `bd://menu`, without
+  opening the disc again, and that the five-second wait is the right length
+  — the UPDATE3 fact came from real logs, but this machine has no libmpv, so
+  the fast path and its fallback run against a FakePlayer only (C2); and how
+  the 30 ms mouse-move throttle feels on a real disc menu — no perceptible
+  lag of the menu cursor, and mpv accepting the coalesced positions without
+  the menu stumbling over them (C3). The Escape change (C1) is pure Python
+  and fully tested offscreen; the full-screen toggle it drives still needs
+  the Windows check above.
