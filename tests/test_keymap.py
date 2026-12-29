@@ -55,6 +55,15 @@ _TABLE = [
     (Qt.Key.Key_I, True, Action.PLAYBACK_INFO),
     (Qt.Key.Key_P, False, Action.MENU_POPUP),
     (Qt.Key.Key_P, True, Action.MENU_POPUP),
+    # UPDATE2 D4: the four colour buttons exist only while a menu is active.
+    (Qt.Key.Key_F1, False, None),
+    (Qt.Key.Key_F2, False, None),
+    (Qt.Key.Key_F3, False, None),
+    (Qt.Key.Key_F4, False, None),
+    (Qt.Key.Key_F1, True, Action.MENU_RED),
+    (Qt.Key.Key_F2, True, Action.MENU_GREEN),
+    (Qt.Key.Key_F3, True, Action.MENU_YELLOW),
+    (Qt.Key.Key_F4, True, Action.MENU_BLUE),
     (Qt.Key.Key_Q, False, None),
     (Qt.Key.Key_Q, True, None),
 ]

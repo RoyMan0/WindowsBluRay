@@ -1,9 +1,13 @@
 """Find libmpv and preload the user's decryption libraries (PLAN.md 7.2).
 
-Environment variables for libbluray are set before libmpv loads. Loaded DLL
-references are kept for the life of the process. On systems other than
-Windows the user-library step does nothing, so the module imports cleanly on
-the Linux development machine.
+UPDATE2 D1 added the bundled Java for disc menus: ``java/`` and ``bdj/``
+beside the app (then in ``vendor/``) are found, their folders go into
+``JAVA_HOME`` and ``LIBBLURAY_CP`` — with a trailing backslash — and on
+Windows ``jvm.dll`` is loaded before libmpv so libbluray reuses it.
+Environment variables for libbluray are set before libmpv loads. Loaded
+DLL references are kept for the life of the process. On systems other
+than Windows the user-library step does nothing, so the module imports
+cleanly on the Linux development machine.
 """
 
 from __future__ import annotations
@@ -15,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from windowsbluray import paths
+from windowsbluray import paths, winapi
 
 if TYPE_CHECKING:
     from windowsbluray.settings import Settings
@@ -26,8 +30,18 @@ _WINMODE = 0x1100
 AACS_LIBRARY = "libaacs.dll"
 BDPLUS_LIBRARY = "libbdplus.dll"
 
+# UPDATE2 D1: the bundled Java for disc menus. The JAR names must match
+# the libbluray version inside the pinned libmpv-2.dll exactly (Part C).
+_JVM_RELATIVE = Path("bin") / "server" / "jvm.dll"
+_JAR_NAMES = ("libbluray-j2se-1.5.2.jar", "libbluray-awt-j2se-1.5.2.jar")
+_JAVA_NON_ASCII = "Move the app to a folder whose name has only English letters."
+
 _loaded_dlls: list[object] = []  # keep the references alive
 _load_errors: dict[str, str] = {}
+_jvm_dll: object | None = None  # UPDATE2 D1: keep jvm.dll alive
+_dll_directories: list[object] = []  # UPDATE2 D1: keep the directory handles
+_java_ready: bool = False  # UPDATE2 D1: the result of the last prepare()
+_java_error: str = ""  # why Java is not usable, when the files are there
 
 
 class RuntimeMissing(Exception):
@@ -76,19 +90,111 @@ def _find_user_library(name: str) -> Path | None:
     return None
 
 
+def _find_java() -> tuple[Path, Path] | None:
+    """The bundled ``java/`` and ``bdj/`` folders (UPDATE2 D1).
+
+    They are looked for beside the app first, then in ``app_dir()/vendor``.
+    Both must be complete — ``jvm.dll`` plus the two JAR files — to count.
+    """
+    base = paths.app_dir()
+    for folder in (base, base / "vendor"):
+        java = folder / "java"
+        bdj = folder / "bdj"
+        if (java / _JVM_RELATIVE).is_file() and all((bdj / name).is_file() for name in _JAR_NAMES):
+            return java, bdj
+    return None
+
+
+def _java_env_items(java: Path, bdj: Path) -> list[tuple[str, str]]:
+    """The environment variables libbluray reads for disc menus."""
+    roots = paths.data_dir() / "bdj"
+    return [
+        ("JAVA_HOME", str(java)),
+        ("LIBBLURAY_CP", str(bdj)),
+        ("LIBBLURAY_PERSISTENT_ROOT", str(roots / "persistent")),
+        ("LIBBLURAY_CACHE_ROOT", str(roots / "cache")),
+    ]
+
+
+def _ascii_value(text: str) -> str | None:
+    """A path as libbluray can read it: itself when plain ASCII, else its
+    Windows short form. ``None`` when neither is ASCII."""
+    if text.isascii():
+        return text
+    short = winapi.short_path(text)
+    return short if short.isascii() else None
+
+
+def _load_jvm(java: Path) -> bool:
+    """Load ``jvm.dll`` before libmpv, on Windows only (UPDATE2 D1).
+
+    libbluray looks for the DLLs ``jvm.dll`` needs beside the exe and in
+    System32 only, but they are in ``java/bin``; loading ``jvm.dll`` first
+    makes Windows reuse the loaded one. The directory handle and the DLL
+    reference are kept for the life of the process. ``False`` when the
+    load fails: Java is then not usable, but playback without Java menus
+    still works.
+    """
+    global _jvm_dll, _java_error
+    try:
+        _dll_directories.append(os.add_dll_directory(str(java / "bin")))
+        _jvm_dll = ctypes.WinDLL(str(java / _JVM_RELATIVE), winmode=_WINMODE)
+    except OSError as exc:
+        _java_error = str(exc)
+        return False
+    return True
+
+
+def _setup_java() -> None:
+    """Point libbluray at the bundled Java, before libmpv loads (D1).
+
+    The app's own values replace anything the user's system has. Java
+    stays unusable — with the reason recorded — when the files are
+    missing, when a path cannot be made ASCII, or when loading ``jvm.dll``
+    fails on Windows; playback without Java menus still works then.
+    """
+    global _java_ready, _java_error
+    _java_ready = False
+    _java_error = ""
+    found = _find_java()
+    if found is None:
+        return
+    java, bdj = found
+    resolved: dict[str, str] = {}
+    for name, text in _java_env_items(java, bdj):
+        value = _ascii_value(text)
+        if value is None:
+            _java_error = _JAVA_NON_ASCII
+            return
+        if name == "LIBBLURAY_CP":
+            value += "\\"  # libbluray treats a folder without it as a file
+        resolved[name] = value
+    os.environ.update(resolved)
+    for key in ("LIBBLURAY_PERSISTENT_ROOT", "LIBBLURAY_CACHE_ROOT"):
+        Path(resolved[key]).mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32" and not _load_jvm(java):
+        return
+    _java_ready = True
+
+
+def java_ready() -> bool:
+    """True when the bundled Java for disc menus is usable (UPDATE2 D1).
+
+    False until :func:`prepare` has run and found a complete, loadable
+    ``java/`` and ``bdj/`` pair.
+    """
+    return _java_ready
+
+
 def prepare(settings: Settings) -> Path:
     """Set up the environment so python-mpv and libbluray find what they need.
 
     Raises :class:`RuntimeMissing` when libmpv is not installed. Returns the
-    path of the libmpv file that was found.
+    path of the libmpv file that was found. ``settings`` carries no Java
+    paths any more (UPDATE2 D2): the bundled folders beside the app are used.
     """
-    # 1. Java environment, before libmpv loads.
-    java_home = (settings.java_home or "").strip()
-    if java_home:
-        os.environ["JAVA_HOME"] = java_home
-    bdj_jar = (settings.bdj_jar or "").strip()
-    if bdj_jar:
-        os.environ["LIBBLURAY_CP"] = bdj_jar
+    # 1. The bundled Java for disc menus, before libmpv loads (UPDATE2 D1).
+    _setup_java()
 
     # 2. Find libmpv in app_dir(), then app_dir()/vendor.
     libmpv = _find_libmpv()
@@ -134,6 +240,21 @@ def _key_file_status(settings: Settings) -> ComponentStatus:
     return ComponentStatus("Key file", False)
 
 
+def _java_status() -> ComponentStatus:
+    """One "Java menus" row (UPDATE2 D1 replaces "Java" and "BD-J jar")."""
+    found = _find_java()
+    if found is None:
+        return ComponentStatus("Java menus", False)
+    java, bdj = found
+    for _name, text in _java_env_items(java, bdj):
+        if _ascii_value(text) is None:
+            return ComponentStatus("Java menus", False, "", _JAVA_NON_ASCII)
+    if _java_error:
+        # The files are there, but loading jvm.dll failed (UPDATE2 D1).
+        return ComponentStatus("Java menus", True, str(java), _java_error)
+    return ComponentStatus("Java menus", True, str(java))
+
+
 def status(settings: Settings) -> list[ComponentStatus]:
     """One row per runtime component: found, where, and any load error."""
     results: list[ComponentStatus] = []
@@ -150,13 +271,6 @@ def status(settings: Settings) -> list[ComponentStatus]:
         )
 
     results.append(_key_file_status(settings))
-
-    java_home = (settings.java_home or "").strip()
-    java_ok = bool(java_home) and Path(java_home).is_dir()
-    results.append(ComponentStatus("Java", java_ok, java_home if java_ok else ""))
-
-    bdj_jar = (settings.bdj_jar or "").strip()
-    jar_ok = bool(bdj_jar) and Path(bdj_jar).is_file()
-    results.append(ComponentStatus("BD-J jar", jar_ok, bdj_jar if jar_ok else ""))
+    results.append(_java_status())
 
     return results

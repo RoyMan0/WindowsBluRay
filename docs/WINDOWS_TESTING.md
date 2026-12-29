@@ -61,7 +61,7 @@ percent, optical drive model, and which discs you used.
 - [ ] Put your AACS library (and its key file) into the app folder or into
       `%LOCALAPPDATA%\WindowsBluRay\libs`, then open Settings → Disc support.
       **Expected:** one status row per component (libmpv, AACS library, BD+
-      library, key file, Java, BD-J jar) shows the installed ones as found,
+      library, key file, Java menus) shows the installed ones as found,
       with their paths. Playing the encrypted disc now gets past the "library
       not included" error — either it plays, or the next honest error appears
       (for example "No key for this disc"). The app never opens the key
@@ -82,15 +82,16 @@ percent, optical drive model, and which discs you used.
 
 ## BD-J disc fallback
 
-- [ ] Play a BD-J disc without Java and without the BD-J jar.
+- [ ] Play a BD-J disc with the bundled `java` and `bdj` folders removed
+      from the app folder, so Java cannot start.
       **Expected:** the main title plays instead, and the notice "This disc's
-      menu needs Java, so the main title is playing instead." appears once.
-      On the home page, "Disc menu" is disabled with "This disc's menu needs
-      Java. Use All titles instead."
-- [ ] With a Java runtime and the BD-J jar configured in Settings → Disc
-      support, play the same disc.
-      **Expected:** the BD-J menu runs instead of the fallback. (The jar is
-      not part of this app; you must supply it.)
+      menu needs Java, which could not be started. Use All titles instead."
+      appears once. On the home page, "Disc menu" is disabled with the same
+      text.
+- [ ] With the bundled `java` and `bdj` folders beside the app, play the
+      same disc.
+      **Expected:** the BD-J menu runs instead of the fallback. Java is
+      bundled with the app; nothing needs to be configured.
 
 ## Resume after restart
 

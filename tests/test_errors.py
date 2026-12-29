@@ -60,7 +60,10 @@ def test_aacs_error_shows_the_matching_line() -> None:
 def test_bd_j_notice_is_not_an_error() -> None:
     result = explain(["bd uses BD-J menus, falling back to the main title"])
     assert result.kind is ErrorKind.NOTICE
-    assert result.detail == "This disc's menu needs Java, so the main title is playing instead."
+    # UPDATE2 D3: the notice matches the home page's disabled-menu text.
+    assert result.detail == (
+        "This disc's menu needs Java, which could not be started. Use All titles instead."
+    )
 
 
 def test_error_beats_the_notice() -> None:

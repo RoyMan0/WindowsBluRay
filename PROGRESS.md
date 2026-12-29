@@ -25,12 +25,77 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 17, update A
 - [x] Phase 18, update B
 - [x] Phase 19, update C
-- [ ] Phase 20, update D
+- [x] Phase 20, update D
 - [ ] Phase 21, update E
 - [ ] Phase 22, update final check
 
 ## Decisions
 
+- Phase 20 plan, decided up front: `UPDATE2.md` Part D items D1 to D5 only,
+  each with a failing test first, then the fix, then the box in `UPDATE2.md`
+  is ticked. D1: `runtime.prepare()` step 1 looks for `java/` and `bdj/`
+  beside the app, then in `app_dir()/vendor`; Java is usable when
+  `java/bin/server/jvm.dll` and both `libbluray-j2se-1.5.2.jar` /
+  `libbluray-awt-j2se-1.5.2.jar` exist, and then `JAVA_HOME`,
+  `LIBBLURAY_CP` (the bdj folder plus a trailing backslash),
+  `LIBBLURAY_PERSISTENT_ROOT` and `LIBBLURAY_CACHE_ROOT` (both folders
+  created under `data_dir()/bdj`) replace any system values; a path that is
+  not plain ASCII goes through the new `winapi.short_path()`
+  (`GetShortPathNameW`), and a short form that is not ASCII either makes
+  Java unusable with the reason "Move the app to a folder whose name has
+  only English letters."; on Windows `os.add_dll_directory(java/bin)` and
+  `ctypes.WinDLL(jvm.dll, winmode=0x1100)` run before libmpv loads and keep
+  their references, an `OSError` is recorded and leaves playback working;
+  `java_ready()` is added and the "Java" and "BD-J jar" status rows become
+  one "Java menus" row. D2: `java_home`/`bdj_jar` leave `Settings` and the
+  dialog; an old `settings.json` carrying them still loads. D3:
+  `bdj_ready` comes from `runtime.java_ready()` after `prepare` ran; the
+  disabled-menu text and the `errors.py` notice become "This disc's menu
+  needs Java, which could not be started. Use All titles instead." D4: F1
+  to F4 map to the `discnav` actions `red`, `green`, `yellow`, `blue` while
+  a menu is active, in the key map, the video page's command table, the
+  `menu_command` docstring and the README. D5: `shutdown` saves everything
+  first, then a daemon thread waits eight seconds and, if the shutdown has
+  not finished, logs a warning and calls `os._exit(0)` through a
+  replaceable module attribute; a normal shutdown cancels it.
+- Phase 20 implementation notes, recorded as the work landed. D1:
+  `_find_java()` requires both folders complete in the same base (the app
+  dir first, then `vendor/`); the trailing backslash on `LIBBLURAY_CP` is
+  appended after the short-path conversion, never before; the persistent
+  and cache folders are created only when the pair is usable and all four
+  environment paths resolve to plain ASCII — otherwise nothing is written
+  and the reason is recorded, because the variables are only meaningful
+  with the JARs. The Windows load lives in `_load_jvm()`, its directory
+  handle and DLL reference kept in module lists, and `java_ready()`
+  reflects the last `prepare()` (false until it runs). The "Java menus"
+  status row recomputes the file check and merges a recorded load error
+  into the "Found, but could not be loaded" form of FIXES C6.
+  `winapi.short_path()` returns its input on other systems and when the
+  call fails. D2: the two fields and dialog rows are gone (the Disc support
+  tab keeps the Key file row), the old-keys test pins that a `settings.json`
+  with `java_home`/`bdj_jar` loads, and `docs/WINDOWS_TESTING.md`'s status
+  row list and BD-J fallback section were corrected to match. D3: the order
+  was verified — `_create_window` builds the `MpvPlayer` (whose `__init__`
+  runs `runtime.prepare`) before the `MainWindow`, so `java_ready()` is the
+  real result when `_build_ui` reads it; in `--demo` no player prepares, so
+  `bdj_ready` stays false and a BD-J "Disc menu" stays disabled there,
+  which is the honest state since Java is unverified in the demo. The home
+  page text and the `errors.py` notice are now the same string. D4: the new
+  `Action.MENU_RED/GREEN/YELLOW/BLUE` resolve only in the menu-active
+  branch; `MpvPlayer.menu_command` already passes any action straight to
+  `discnav`, so the four names needed no player change. D5: `shutdown`
+  writes the resume entry and the settings (geometry included) before
+  arming the daemon watchdog (`SHUTDOWN_WATCHDOG_S = 8.0`); a `finally`
+  sets the event, so a finished shutdown always cancels it, and
+  `closeEvent` now delegates entirely to it. Because `run_ui` calls
+  `shutdown` again after `closeEvent` ran it, a `_shutdown_done` guard
+  makes the second call a no-op — without it the stopped player's zero
+  position would be re-saved over the real resume position. The tests
+  shrink the wait to 0.1 s and replace `_exit_process`, so the test run
+  never ends.
+  `main_window.py` is now about 821 lines, past the 350 guideline for the
+  reasons recorded in Phases 3, 5, 6, 12 and 17; `runtime.py` is about
+  276.
 - Phase 19 implementation notes, recorded as the work landed. C1:
   `tools/fetch_java.py` (about 400 lines, one cohesive fetch-and-build
   script like `fetch_libmpv.py`, past the 350 guideline for the reasons
@@ -1033,6 +1098,31 @@ Nothing in this phase has run against the real Adoptium or videolan servers,
 a real JDK or a real Windows machine — the download, the clone and every
 `javac` run are covered by fakes only; see "Needs Windows check".
 
+Phase 20, update D, is complete: `.venv/bin/python tools/check.py` passes
+with 907 tests. Every item got a failing test first: D1 the runtime now
+finds the bundled `java/` and `bdj/` beside the app (then in `vendor/`) and
+points libbluray at them before libmpv loads — `JAVA_HOME`, `LIBBLURAY_CP`
+with its trailing backslash, and the persistent and cache folders created
+under the data dir — replacing any system values, with non-ASCII paths sent
+through the new `GetShortPathNameW` helper and a fixed reason when that
+still is not ASCII; on Windows `jvm.dll` is loaded first with the DLL
+directory added and both references kept, and a failed load is recorded
+while playback without Java menus keeps working; `java_ready()` and the
+single "Java menus" status row replace the two old rows and the two old
+settings; D2 `java_home`/`bdj_jar` are gone from `Settings` and the dialog,
+and an old `settings.json` carrying them loads without a problem; D3 the
+home page's `bdj_ready` comes from `runtime.java_ready()` after `prepare`
+ran, and the disabled-menu text and the BD-J notice both read "This disc's
+menu needs Java, which could not be started. Use All titles instead."; D4
+F1 to F4 press the remote's red, green, yellow and blue buttons while a
+disc menu is active, in the key map, the command table, the `menu_command`
+docstring and the README; D5 the shutdown saves the position and the
+settings first, then ends the process after eight seconds if a hung Java
+stop holds it, through an exit function the tests replace, and a normal
+shutdown cancels the watchdog. Nothing here has run against a real Windows
+machine, a real JDK or a real BD-J disc — the Java tree, the platform and
+the hang are all faked; see "Needs Windows check".
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1094,6 +1184,15 @@ a real JDK or a real Windows machine — the download, the clone and every
   stylesheet rule. The offscreen platform cannot prove the Windows rendering;
   the owner should confirm the row shows the popup background on the real
   machine.
+
+- After Phase 20: in `--demo` mode `runtime.prepare()` never runs, so
+  `java_ready()` stays false and the home page always disables a BD-J
+  "Disc menu". That is deliberate — Java is unverified in the demo — but the
+  demo cannot show an enabled BD-J menu. Also, the `runtime.status()`
+  "Java menus" row is computed from the files' presence: if the dialog were
+  ever opened before `prepare()` ran it could say "Found" although loading
+  `jvm.dll` was never verified; in the real app the player (and therefore
+  `prepare`) is always built before the window.
 
 ## Needs Windows check
 
@@ -1231,3 +1330,18 @@ a real JDK or a real Windows machine — the download, the clone and every
   and the `java`/`bdj` folders really land beside the exe in the bundle
   (C2). Nothing in UPDATE2.md Part C has run against the real servers or a
   real JDK.
+- The Phase 20 items on a real machine: that the bundled `java/` and `bdj/`
+  folders beside the exe are found and libbluray really uses `JAVA_HOME`,
+  `LIBBLURAY_CP` (with its trailing backslash), `LIBBLURAY_PERSISTENT_ROOT`
+  and `LIBBLURAY_CACHE_ROOT` (D1 — the tests use invented trees and a
+  faked platform); that `os.add_dll_directory(java/bin)` followed by
+  `ctypes.WinDLL(jvm.dll, winmode=0x1100)` before libmpv makes Windows
+  reuse the loaded `jvm.dll` and a real BD-J menu starts, and that a second
+  Java disc reuses the one Java machine; that `GetShortPathNameW` really
+  returns an ASCII short form for accented folder names, and that the app
+  reports "Move the app to a folder whose name has only English letters."
+  and keeps playing when it does not (D1); that the F1 to F4 `discnav`
+  actions `red`, `green`, `yellow` and `blue` press the colour buttons of a
+  real Java menu (D4); and that the shutdown watchdog really ends a hung
+  Java stop after eight seconds while a normal close cancels it (D5 — the
+  tests fake a 0.1 s hang and a replaced exit).

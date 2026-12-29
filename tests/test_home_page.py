@@ -143,6 +143,11 @@ def test_bdj_without_java_disables_menu(qtbot: QtBot) -> None:
     assert home._menu_button.isVisible()
     assert not home._menu_button.isEnabled()
     assert home._bdj_message.isVisible()
+    # UPDATE2 D3: the text says Java could not be started, and points at
+    # "All titles" — the same wording the BD-J notice in errors.py uses.
+    assert home._bdj_message.text() == (
+        "This disc's menu needs Java, which could not be started. Use All titles instead."
+    )
 
 
 def test_bdj_with_java_enables_menu(qtbot: QtBot) -> None:

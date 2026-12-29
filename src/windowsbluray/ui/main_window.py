@@ -11,13 +11,17 @@ menu" and the power-based "auto" quality check every ten seconds. Phase 12
 added the ISO title list built from the player's editions, leaving playback
 properly before scanning another source, the debounced saving of volume and
 subtitle brightness, and resolving the "auto" quality choice against the
-battery state.
+battery state. Phase 20 reads the home page's Java state from the runtime
+and gives the shutdown a watchdog: a hung Java stop ends the process after
+eight seconds instead of holding it.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import os
+import threading
 
 from PySide6.QtCore import QByteArray, QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import (
@@ -36,7 +40,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from windowsbluray import winapi
+from windowsbluray import runtime, winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, SourceKind, Title
 from windowsbluray.player import options as mpv_options
@@ -60,6 +64,30 @@ MIN_HEIGHT = 500
 RESUME_SAVE_INTERVAL_MS = 5000  # progress is saved every five seconds
 POWER_CHECK_INTERVAL_MS = 10_000  # the power state is checked every ten seconds
 SETTINGS_SAVE_INTERVAL_MS = 1000  # FIXES B10: settings save 1 s after the last change
+# UPDATE2 D5: a disc's Java program can hang while it is being stopped, so
+# the shutdown is given eight seconds before the process ends anyway.
+SHUTDOWN_WATCHDOG_S = 8.0
+
+
+def _exit_process() -> None:
+    """End the process now (UPDATE2 D5).
+
+    A module attribute on purpose: the tests replace it, so a watchdog
+    that fires in a test never ends the test run.
+    """
+    os._exit(0)
+
+
+def _shutdown_watchdog(done: threading.Event) -> None:
+    """End the process when a shutdown runs longer than the wait (D5).
+
+    Runs on its own daemon thread; ``done`` is set when the shutdown
+    finishes, which cancels it.
+    """
+    if done.wait(SHUTDOWN_WATCHDOG_S):
+        return
+    log.warning("the shutdown did not finish; ending the process")
+    _exit_process()
 
 
 def _same_root(left: str, right: str) -> bool:
@@ -189,6 +217,9 @@ class MainWindow(QMainWindow):
         self._settings_timer.setSingleShot(True)
         self._settings_timer.setInterval(SETTINGS_SAVE_INTERVAL_MS)
         self._settings_timer.timeout.connect(self._save_settings_file)
+        # UPDATE2 D5: the watchdog thread of the last shutdown, if any.
+        self._shutdown_thread: threading.Thread | None = None
+        self._shutdown_done = False
         self._build_ui()
         self._connect()
         self._restore_geometry()
@@ -199,8 +230,10 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self._stack = QStackedWidget()
         self._home = HomePage()
-        # The home page needs to know whether BD-J is configured (section 8.4).
-        self._home.bdj_ready = bool(self._settings.java_home and self._settings.bdj_jar)
+        # UPDATE2 D3: the home page needs to know whether the bundled Java
+        # could start. ``prepare`` ran when the player was built, before
+        # this window, so ``java_ready()`` already reflects the real check.
+        self._home.bdj_ready = runtime.java_ready()
         self._stack.addWidget(self._home)
         self._video = VideoPage(self._settings)
         self._stack.addWidget(self._video)
@@ -284,15 +317,36 @@ class MainWindow(QMainWindow):
             self.scan(self._initial_path)
 
     def shutdown(self) -> None:
-        self._resume_timer.stop()
-        self._power_timer.stop()
-        self._settings_timer.stop()
-        self._monitor.stop()
-        self._player.stop()
-        self._player.shutdown()
-        # FIXES C2: last, so nothing on the way out (a pause change from the
-        # player's stop) can hold the request again after the release.
-        winapi.keep_awake(False)
+        """Save everything, then stop — a hang can never outlive the wait.
+
+        UPDATE2 D5: a disc's Java program can hang while it is being
+        stopped. The position and the settings are written first, then a
+        daemon watchdog is armed: if the shutdown does not finish within
+        ``SHUTDOWN_WATCHDOG_S``, it logs a warning and ends the process.
+        A normal shutdown cancels the watchdog.
+        """
+        if self._shutdown_done:
+            return  # UPDATE2 D5: closeEvent already saved and stopped everything
+        self._shutdown_done = True
+        self._save_progress()
+        self._save_geometry()
+        done = threading.Event()
+        self._shutdown_thread = threading.Thread(
+            target=_shutdown_watchdog, args=(done,), name="shutdown-watchdog", daemon=True
+        )
+        self._shutdown_thread.start()
+        try:
+            self._resume_timer.stop()
+            self._power_timer.stop()
+            self._settings_timer.stop()
+            self._monitor.stop()
+            self._player.stop()
+            self._player.shutdown()
+            # FIXES C2: last, so nothing on the way out (a pause change from the
+            # player's stop) can hold the request again after the release.
+            winapi.keep_awake(False)
+        finally:
+            done.set()  # UPDATE2 D5: a finished shutdown cancels the watchdog
 
     def _apply_title_bar(self) -> None:
         winapi.style_title_bar(int(self.winId()), theme.BG_RGB)
@@ -323,9 +377,8 @@ class MainWindow(QMainWindow):
         save_settings(self._settings)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self._save_progress()  # closing while playing saves the position
-        self._resume_timer.stop()
-        self._save_geometry()
+        # UPDATE2 D5: shutdown saves the position and the settings itself,
+        # then stops everything under the watchdog.
         self.shutdown()
         super().closeEvent(event)
 

@@ -130,9 +130,11 @@ class PlayerBase(QObject):
     def menu_command(self, action: str, x: float | None = None, y: float | None = None) -> None:
         """Run a disc-menu command.
 
-        Actions: up, down, left, right, select, prev, menu, popup, or
-        ``"mouse-move"``/``"mouse-click"`` with coordinates from 0 to 1
-        across the video picture.
+        Actions: up, down, left, right, select, prev, menu, popup, or —
+        while a Java menu is active — the remote's colour buttons red,
+        green, yellow and blue (UPDATE2 D4); or ``"mouse-move"``/
+        ``"mouse-click"`` with coordinates from 0 to 1 across the video
+        picture.
         """
 
     def video_rect(self) -> tuple[int, int, int, int]:

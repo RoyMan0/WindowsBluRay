@@ -40,8 +40,6 @@ class Settings:
     start_with_menu: bool = False
     resume_enabled: bool = True
     key_file: str = ""
-    java_home: str = ""
-    bdj_jar: str = ""
     hdr_hint_shown: bool = False
     window_geometry: str = ""
 

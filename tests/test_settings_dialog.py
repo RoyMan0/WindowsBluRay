@@ -237,37 +237,12 @@ def test_key_file_picker_writes_the_setting(
     assert dialog._key_file_edit.text() == "/tmp/keys/KEYDB.cfg"
 
 
-def test_java_folder_picker_writes_the_setting(
-    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: "/opt/java")
-    )
-    dialog._pick_java_folder()
-    assert dialog._settings.java_home == "/opt/java"
-
-
-def test_bdj_jar_picker_writes_the_setting(
-    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(
-        QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("/tmp/bdj.jar", ""))
-    )
-    dialog._pick_bdj_jar()
-    assert dialog._settings.bdj_jar == "/tmp/bdj.jar"
-
-
 def test_cancelled_picker_writes_nothing(
     dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: ("", "")))
-    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
     dialog._pick_key_file()
-    dialog._pick_java_folder()
-    dialog._pick_bdj_jar()
     assert dialog._settings.key_file == ""
-    assert dialog._settings.java_home == ""
-    assert dialog._settings.bdj_jar == ""
 
 
 def test_open_path_uses_the_desktop_services(
@@ -334,15 +309,17 @@ def test_audio_tab_aligns_labels_and_fields(dialog: SettingsDialog) -> None:
 
 
 def test_disc_tab_aligns_labels_and_fields(dialog: SettingsDialog) -> None:
-    """E8: the Disc support tab's three path rows now line up: one label
-    column, one field column, and the Browse buttons aligned."""
+    """E8: the Disc support tab's path row lines up: one label column,
+    one field column. UPDATE2 D2 removed the Java folder and BD-J jar
+    rows — Java is bundled now — so only the Key file row remains."""
     page = _shown_page(dialog, 2)
     labels = _labels_by_text(page)
-    assert labels["Key file"].x() == labels["Java folder"].x() == labels["BD-J jar"].x()
-    assert dialog._key_file_edit.x() == dialog._java_home_edit.x() == dialog._bdj_jar_edit.x()
+    assert "Java folder" not in labels
+    assert "BD-J jar" not in labels
+    assert dialog._key_file_edit.x() > labels["Key file"].x()
     browse = [button for button in page.findChildren(QPushButton) if button.text() == "Browse..."]
-    assert len(browse) == 3
-    assert browse[0].x() == browse[1].x() == browse[2].x()
+    assert len(browse) == 1
+    assert browse[0].x() > dialog._key_file_edit.x()
 
 
 def test_disc_support_capitalises_the_key_file_row(dialog: SettingsDialog) -> None:

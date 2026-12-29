@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -239,19 +240,20 @@ def test_start_scans_the_initial_path(qtbot: QtBot, tmp_path: Path) -> None:
     assert win._home._empty_message.text() == "Reading disc..."
 
 
-def test_bdj_ready_comes_from_settings(qtbot: QtBot, tmp_path: Path) -> None:
-    resume = ResumeStore(tmp_path / "resume.json")
-    settings = Settings()
-    settings.java_home = ""
-    settings.bdj_jar = ""
-    win = MainWindow(FakePlayer(), settings, resume_store=resume, monitor=StubMonitor())
-    qtbot.addWidget(win)
-    assert win._home.bdj_ready is False
-    settings.java_home = "C:\\java"
-    settings.bdj_jar = "C:\\bdj.jar"
-    win2 = MainWindow(FakePlayer(), settings, resume_store=resume, monitor=StubMonitor())
-    qtbot.addWidget(win2)
-    assert win2._home.bdj_ready is True
+def test_bdj_ready_comes_from_runtime(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE2 D3: ``bdj_ready`` comes from ``runtime.java_ready()``, which
+    ``prepare`` has run before the window is built; the old settings no
+    longer decide it."""
+    from windowsbluray import runtime
+
+    monkeypatch.setattr(runtime, "java_ready", lambda: True)
+    win, _, _ = make_window(qtbot, tmp_path)
+    assert win._home.bdj_ready is True
+    monkeypatch.setattr(runtime, "java_ready", lambda: False)
+    win2, _, _ = make_window(qtbot, tmp_path)
+    assert win2._home.bdj_ready is False
 
 
 # --- disc state and playback ---------------------------------------------
@@ -358,6 +360,77 @@ def test_shutdown_stops_monitor_and_player(qtbot: QtBot, tmp_path: Path) -> None
     assert mon.stopped
     assert player.called("stop")
     assert player.called("shutdown")
+
+
+def test_shutdown_saves_everything_first(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE2 D5: the position and the settings are written before
+    anything that could hang, so a hung stop loses nothing."""
+    order: list[str] = []
+    monkeypatch.setattr(main_window, "save_settings", lambda _s: order.append("settings"))
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)
+
+    def slow_shutdown() -> None:
+        order.append("shutdown")
+
+    player.shutdown = slow_shutdown  # type: ignore[method-assign]
+    win.shutdown()
+    assert order.index("settings") < order.index("shutdown")
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0
+
+
+def test_shutdown_watchdog_ends_a_hung_shutdown(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE2 D5: a disc's Java program can hang while it is stopped.
+    The wait is shrunk here and the exit is replaced, so the test run
+    itself never ends."""
+    monkeypatch.setattr(main_window, "SHUTDOWN_WATCHDOG_S", 0.1)
+    exits: list[int] = []
+    monkeypatch.setattr(main_window, "_exit_process", lambda: exits.append(1))
+    win, player, _ = make_window(qtbot, tmp_path)
+    player.shutdown = lambda: time.sleep(0.5)  # type: ignore[method-assign]
+    win.shutdown()  # takes half a second; the watchdog fires at 0.1 s
+    assert exits, "the watchdog should have ended a hung shutdown"
+
+
+def test_normal_shutdown_cancels_the_watchdog(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE2 D5: a shutdown that finishes in time cancels the watchdog;
+    the exit function is never called."""
+    monkeypatch.setattr(main_window, "SHUTDOWN_WATCHDOG_S", 0.3)
+    exits: list[int] = []
+    monkeypatch.setattr(main_window, "_exit_process", lambda: exits.append(1))
+    win, _, _ = make_window(qtbot, tmp_path)
+    win.shutdown()
+    assert win._shutdown_thread is not None
+    win._shutdown_thread.join(timeout=2.0)
+    assert not exits
+
+
+def test_shutdown_runs_once(qtbot: QtBot, tmp_path: Path) -> None:
+    """UPDATE2 D5: ``run_ui`` calls ``shutdown`` again after ``closeEvent``
+    already ran it. A second run must be a no-op, or it would re-save the
+    resume position from the now-stopped player (position 0) and overwrite
+    the real one."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)
+    win.shutdown()
+    stops_after_first = sum(1 for call in player.calls if call[0] == "stop")
+    win.shutdown()  # the run_ui second call
+    assert sum(1 for call in player.calls if call[0] == "stop") == stops_after_first
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.position == 3735.0  # not overwritten with the stopped position
 
 
 def test_save_geometry_updates_settings(

@@ -78,17 +78,17 @@ A disc took about a minute to start, with nothing on screen to explain it. Where
 - libbluray expects both paths in UTF-8, but Windows gives them in the system code page. A folder name such as `Müller` breaks this.
 - One Java machine is created per process and never ends before the process does. That is normal. Playing a second disc reuses it.
 
-- [ ] **D1. `runtime.py`.** Replace step 1 of `prepare`:
+- [x] **D1. `runtime.py`.** Replace step 1 of `prepare`:
   - Look for `java/` and `bdj/` in `app_dir()`, then in `app_dir()/vendor`. Java is usable when `java/bin/server/jvm.dll` and both JAR files exist.
   - If usable, set `JAVA_HOME` to the `java` folder, and `LIBBLURAY_CP` to the `bdj` folder plus a backslash. These replace any value the user's system has.
   - Set `LIBBLURAY_PERSISTENT_ROOT` to `data_dir()/bdj/persistent` and `LIBBLURAY_CACHE_ROOT` to `data_dir()/bdj/cache`, and create both folders. Discs keep their own bookmarks there.
   - If one of these paths is not plain ASCII, use its short form from a new `winapi.short_path(path)` (`GetShortPathNameW`). If the short form is not ASCII either, Java is not usable, with the reason "Move the app to a folder whose name has only English letters."
   - On Windows, after the environment is set and before libmpv loads: `os.add_dll_directory(java/bin)`, keep the returned object, then load `java/bin/server/jvm.dll` with `ctypes.WinDLL(path, winmode=0x1100)` and keep the reference. If this raises `OSError`, record the reason. Java is then not usable, and playback without Java menus must still work.
   - Add `java_ready() -> bool`. In `status()`, replace the "Java" and "BD-J jar" rows with one row "Java menus".
-- [ ] **D2. Remove the two settings.** Java is now included, so remove `java_home` and `bdj_jar` from `Settings`, their rows from the settings dialog, and their tests. An old `settings.json` that still contains them must load without a problem.
-- [ ] **D3. Home page.** `bdj_ready` comes from `runtime.java_ready()`. It is read after `prepare` has run, not before; check the order in `__main__.py` and `MainWindow`. If Java is not usable, "Disc menu" stays disabled with the text "This disc's menu needs Java, which could not be started. Use All titles instead." Update the notice in `errors.py` to match.
-- [ ] **D4. Menu keys.** Java menus often use the four color buttons of a remote. While a disc menu is active, map F1 to F4 to the `discnav` actions `red`, `green`, `yellow` and `blue`. These names were checked in the manual of the pinned mpv. Add them to the docstring of `menu_command`. Add the keys to `README.md`.
-- [ ] **D5. Closing must always work.** A disc's Java program can hang while it is being stopped. In `MainWindow.shutdown`, save everything first, then start a daemon thread that waits 8 seconds and, if the shutdown has not finished, logs a warning and calls `os._exit(0)`. Keep the function that exits replaceable, so that tests never end the test run. A normal shutdown must cancel it.
+- [x] **D2. Remove the two settings.** Java is now included, so remove `java_home` and `bdj_jar` from `Settings`, their rows from the settings dialog, and their tests. An old `settings.json` that still contains them must load without a problem.
+- [x] **D3. Home page.** `bdj_ready` comes from `runtime.java_ready()`. It is read after `prepare` has run, not before; check the order in `__main__.py` and `MainWindow`. If Java is not usable, "Disc menu" stays disabled with the text "This disc's menu needs Java, which could not be started. Use All titles instead." Update the notice in `errors.py` to match.
+- [x] **D4. Menu keys.** Java menus often use the four color buttons of a remote. While a disc menu is active, map F1 to F4 to the `discnav` actions `red`, `green`, `yellow` and `blue`. These names were checked in the manual of the pinned mpv. Add them to the docstring of `menu_command`. Add the keys to `README.md`.
+- [x] **D5. Closing must always work.** A disc's Java program can hang while it is being stopped. In `MainWindow.shutdown`, save everything first, then start a daemon thread that waits 8 seconds and, if the shutdown has not finished, logs a warning and calls `os._exit(0)`. Keep the function that exits replaceable, so that tests never end the test run. A normal shutdown must cancel it.
 
 ## Part E: proving that Java starts (phase 21)
 

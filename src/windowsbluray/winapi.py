@@ -69,6 +69,9 @@ if _IS_WINDOWS:
     _kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
     _kernel32.SetThreadExecutionState.restype = wintypes.DWORD
 
+    _kernel32.GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _kernel32.GetShortPathNameW.restype = wintypes.DWORD
+
     _dwmapi = ctypes.WinDLL("dwmapi.dll")
     _dwmapi.DwmSetWindowAttribute.argtypes = [
         wintypes.HWND,
@@ -156,6 +159,22 @@ def colorref(rgb: tuple[int, int, int]) -> int:
     """Win32 COLORREF: ``0x00BBGGRR`` with red in the low byte."""
     r, g, b = rgb
     return (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16)
+
+
+def short_path(path: str) -> str:
+    """The Windows 8.3 short form of a path. ``path`` elsewhere.
+
+    UPDATE2 D1: libbluray reads its environment as UTF-8 while Windows
+    hands the paths over in the system code page, so a folder name with
+    accents breaks it. The short form is plain ASCII; when the volume has
+    no 8.3 naming the call fails and ``path`` comes back unchanged.
+    """
+    if not _IS_WINDOWS or _kernel32 is None:
+        return path
+    buffer = ctypes.create_unicode_buffer(260)
+    if _kernel32.GetShortPathNameW(path, buffer, len(buffer)):
+        return buffer.value
+    return path
 
 
 def style_title_bar(hwnd: int, rgb: tuple[int, int, int]) -> None:

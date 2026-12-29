@@ -24,8 +24,6 @@ def test_defaults_match_the_plan() -> None:
     assert settings.start_with_menu is False
     assert settings.resume_enabled is True
     assert settings.key_file == ""
-    assert settings.java_home == ""
-    assert settings.bdj_jar == ""
     assert settings.hdr_hint_shown is False
     assert settings.window_geometry == ""
 
@@ -59,6 +57,20 @@ def test_unknown_keys_are_ignored(tmp_path: Path) -> None:
     loaded = load(target)
     assert loaded.quality == "quality"
     assert not hasattr(loaded, "nonsense")
+
+
+def test_old_java_keys_load_without_a_problem(tmp_path: Path) -> None:
+    """UPDATE2 D2: Java is bundled now, so ``java_home`` and ``bdj_jar``
+    are gone. An old settings.json that still carries them must load
+    without a problem — the keys are simply ignored."""
+    target = tmp_path / "settings.json"
+    target.write_text(
+        json.dumps({"java_home": "C:\\Java", "bdj_jar": "C:\\Java\\bdj.jar", "volume": 40})
+    )
+    loaded = load(target)
+    assert loaded.volume == 40
+    assert not hasattr(loaded, "java_home")
+    assert not hasattr(loaded, "bdj_jar")
 
 
 @pytest.mark.parametrize(

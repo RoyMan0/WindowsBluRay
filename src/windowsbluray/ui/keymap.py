@@ -43,6 +43,11 @@ class Action(Enum):
     MENU_PREV = auto()
     MENU_POPUP = auto()
     MENU_MENU = auto()
+    # UPDATE2 D4: the four colour buttons of a remote, used by Java menus.
+    MENU_RED = auto()
+    MENU_GREEN = auto()
+    MENU_YELLOW = auto()
+    MENU_BLUE = auto()
 
 
 _CONTROL = Qt.KeyboardModifier.ControlModifier
@@ -102,6 +107,16 @@ def resolve(
             return Action.MENU_SELECT
         if key in (Qt.Key.Key_Escape, Qt.Key.Key_Backspace):
             return Action.MENU_PREV
+        # UPDATE2 D4: F1 to F4 press the remote's colour buttons; the names
+        # were checked in the manual of the pinned mpv.
+        if key == Qt.Key.Key_F1:
+            return Action.MENU_RED
+        if key == Qt.Key.Key_F2:
+            return Action.MENU_GREEN
+        if key == Qt.Key.Key_F3:
+            return Action.MENU_YELLOW
+        if key == Qt.Key.Key_F4:
+            return Action.MENU_BLUE
         return None
     if key == Qt.Key.Key_Left:
         return Action.BACK_10

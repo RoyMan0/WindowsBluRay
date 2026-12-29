@@ -1,15 +1,25 @@
-"""Tests for runtime.py. libmpv is faked in a temp folder."""
+"""Tests for runtime.py. libmpv is faked in a temp folder.
+
+UPDATE2 D1: the Java for disc menus is bundled — ``java/`` and ``bdj/``
+beside the app (or in ``vendor/``), never a user setting. The tests build
+small invented trees; nothing here loads a real DLL.
+"""
 
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
-from windowsbluray import paths, runtime
+from windowsbluray import paths, runtime, winapi
 from windowsbluray.runtime import RuntimeMissing, prepare, status
 from windowsbluray.settings import Settings
+
+# UPDATE2 Part C: the two JAR names must match the pinned libmpv exactly.
+JAR_MAIN = "libbluray-j2se-1.5.2.jar"
+JAR_AWT = "libbluray-awt-j2se-1.5.2.jar"
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +30,13 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return target
 
 
+@pytest.fixture(autouse=True)
+def clean_java_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Java state lives in module globals; every test starts fresh."""
+    monkeypatch.setattr(runtime, "_java_ready", False)
+    monkeypatch.setattr(runtime, "_java_error", "")
+
+
 @pytest.fixture
 def app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """An empty app dir and environment variables the tests may mutate."""
@@ -27,6 +44,8 @@ def app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     empty.mkdir()
     monkeypatch.setattr(paths, "app_dir", lambda: empty)
     for name in ("JAVA_HOME", "LIBBLURAY_CP", "PATH"):
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    for name in ("LIBBLURAY_PERSISTENT_ROOT", "LIBBLURAY_CACHE_ROOT"):
         monkeypatch.setenv(name, os.environ.get(name, ""))
     return empty
 
@@ -39,43 +58,206 @@ def fake_libmpv(app_dir: Path) -> Path:
     return target
 
 
+def make_java_tree(base: Path) -> tuple[Path, Path]:
+    """A complete ``java/`` and ``bdj/`` pair under ``base``."""
+    java = base / "java"
+    (java / "bin" / "server").mkdir(parents=True)
+    (java / "bin" / "server" / "jvm.dll").write_bytes(b"not a real dll")
+    bdj = base / "bdj"
+    bdj.mkdir()
+    (bdj / JAR_MAIN).write_bytes(b"")
+    (bdj / JAR_AWT).write_bytes(b"")
+    return java, bdj
+
+
+@pytest.fixture
+def java_tree(app_dir: Path) -> tuple[Path, Path]:
+    return make_java_tree(app_dir)
+
+
 def test_missing_libmpv_raises(app_dir: Path) -> None:
     with pytest.raises(RuntimeMissing, match="libmpv"):
         prepare(Settings())
 
 
+# --- the bundled Java (UPDATE2 D1) ------------------------------------------
+
+
 def test_java_environment_is_set_even_when_libmpv_is_missing(
-    app_dir: Path, monkeypatch: pytest.MonkeyPatch
+    app_dir: Path, java_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = Settings()
-    settings.java_home = "C:\\Java"
-    settings.bdj_jar = "C:\\Java\\bdj.jar"
+    java, bdj = java_tree
     monkeypatch.setenv("JAVA_HOME", "old")
     with pytest.raises(RuntimeMissing):
-        prepare(settings)
-    assert os.environ["JAVA_HOME"] == "C:\\Java"
-    assert os.environ["LIBBLURAY_CP"] == "C:\\Java\\bdj.jar"
+        prepare(Settings())
+    assert os.environ["JAVA_HOME"] == str(java)
+    assert os.environ["LIBBLURAY_CP"] == str(bdj) + "\\"
 
 
-def test_prepare_finds_libmpv_and_sets_path(app_dir: Path, fake_libmpv: Path) -> None:
-    found = prepare(Settings())
-    assert found == fake_libmpv
-    assert os.environ["PATH"].startswith(str(app_dir))
+def test_java_environment_replaces_the_system_values(
+    app_dir: Path,
+    java_tree: tuple[Path, Path],
+    fake_libmpv: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    java, bdj = java_tree
+    monkeypatch.setenv("JAVA_HOME", "C:\\system-java")
+    monkeypatch.setenv("LIBBLURAY_CP", "C:\\system-bdj")
+    prepare(Settings())
+    assert os.environ["JAVA_HOME"] == str(java)
+    assert os.environ["LIBBLURAY_CP"] == str(bdj) + "\\"
 
 
-def test_prepare_uses_the_vendor_folder(app_dir: Path) -> None:
-    name = runtime._libmpv_names()[0]
+def test_java_environment_creates_the_bdj_data_folders(
+    app_dir: Path, java_tree: tuple[Path, Path], fake_libmpv: Path
+) -> None:
+    prepare(Settings())
+    persistent = paths.data_dir() / "bdj" / "persistent"
+    cache = paths.data_dir() / "bdj" / "cache"
+    assert os.environ["LIBBLURAY_PERSISTENT_ROOT"] == str(persistent)
+    assert os.environ["LIBBLURAY_CACHE_ROOT"] == str(cache)
+    assert persistent.is_dir()
+    assert cache.is_dir()
+    assert runtime.java_ready() is True
+
+
+def test_java_is_found_in_the_vendor_folder(app_dir: Path, fake_libmpv: Path) -> None:
     vendor = app_dir / "vendor"
     vendor.mkdir()
-    target = vendor / name
-    target.write_bytes(b"")
-    assert prepare(Settings()) == target
-
-
-def test_prepare_skips_empty_java_settings(app_dir: Path, fake_libmpv: Path) -> None:
-    os.environ["JAVA_HOME"] = "keep-me"
+    java, bdj = make_java_tree(vendor)
     prepare(Settings())
+    assert os.environ["JAVA_HOME"] == str(java)
+    assert os.environ["LIBBLURAY_CP"] == str(bdj) + "\\"
+    assert runtime.java_ready() is True
+
+
+def test_java_is_skipped_when_the_files_are_missing(
+    app_dir: Path, fake_libmpv: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JAVA_HOME", "keep-me")
+    prepare(Settings())
+    assert runtime.java_ready() is False
     assert os.environ["JAVA_HOME"] == "keep-me"
+
+
+def test_java_needs_every_file(app_dir: Path, fake_libmpv: Path) -> None:
+    """One missing JAR or no ``jvm.dll``: the pair is not usable."""
+    java, bdj = make_java_tree(app_dir)
+    (bdj / JAR_AWT).unlink()
+    prepare(Settings())
+    assert runtime.java_ready() is False
+    (bdj / JAR_AWT).write_bytes(b"")
+    (java / "bin" / "server" / "jvm.dll").unlink()
+    prepare(Settings())
+    assert runtime.java_ready() is False
+
+
+def test_java_ready_is_false_until_prepare_runs(
+    app_dir: Path, java_tree: tuple[Path, Path]
+) -> None:
+    assert runtime.java_ready() is False
+
+
+def test_non_ascii_path_uses_the_short_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPDATE2 D1: a path libbluray cannot read in the system code page
+    is replaced by its Windows short form."""
+    base = tmp_path / "Café"
+    base.mkdir()
+    monkeypatch.setattr(paths, "app_dir", lambda: base)
+    java, bdj = make_java_tree(base)
+    (base / runtime._libmpv_names()[0]).write_bytes(b"")
+    seen: list[str] = []
+
+    def fake_short(path: str) -> str:
+        seen.append(path)
+        return "C:\\SHORT~1"
+
+    monkeypatch.setattr(winapi, "short_path", fake_short)
+    prepare(Settings())
+    assert runtime.java_ready() is True
+    assert os.environ["JAVA_HOME"] == "C:\\SHORT~1"
+    assert os.environ["LIBBLURAY_CP"] == "C:\\SHORT~1\\"
+    assert seen == [str(java), str(bdj)]
+
+
+def test_non_ascii_path_without_an_ascii_short_form_disables_java(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On this machine ``short_path`` returns its input, so a path that
+    is not plain ASCII stays unusable."""
+    base = tmp_path / "Café"
+    base.mkdir()
+    monkeypatch.setattr(paths, "app_dir", lambda: base)
+    make_java_tree(base)
+    (base / runtime._libmpv_names()[0]).write_bytes(b"")
+    monkeypatch.setenv("JAVA_HOME", "keep-me")
+    prepare(Settings())
+    assert runtime.java_ready() is False
+    assert os.environ["JAVA_HOME"] == "keep-me"
+    rows = {row.name: row for row in status(Settings())}
+    assert rows["Java menus"].found is False
+    assert rows["Java menus"].error == (
+        "Move the app to a folder whose name has only English letters."
+    )
+
+
+def _fake_windows(monkeypatch: pytest.MonkeyPatch, app_dir: Path) -> None:
+    """Pretend this is Windows: the libmpv name and the DLL steps follow."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    (app_dir / "libmpv-2.dll").write_bytes(b"")
+
+
+def test_windows_loads_jvm_dll_before_libmpv(
+    app_dir: Path, java_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    java, _bdj = java_tree
+    _fake_windows(monkeypatch, app_dir)
+    directory_handles: list[object] = []
+    keep = object()
+
+    def fake_add_dll_directory(path: str) -> object:
+        directory_handles.append(path)
+        return keep
+
+    loaded: list[tuple[str, dict[str, object]]] = []
+    jvm = object()
+
+    def fake_windll(path: str, **kwargs: object) -> object:
+        loaded.append((path, kwargs))
+        return jvm
+
+    monkeypatch.setattr(os, "add_dll_directory", fake_add_dll_directory, raising=False)
+    monkeypatch.setattr(runtime.ctypes, "WinDLL", fake_windll, raising=False)
+    found = prepare(Settings())
+    assert found == app_dir / "libmpv-2.dll"
+    assert directory_handles == [str(java / "bin")]
+    assert loaded == [(str(java / "bin" / "server" / "jvm.dll"), {"winmode": runtime._WINMODE})]
+    assert runtime._jvm_dll is jvm  # the reference is kept, not dropped
+    assert runtime._dll_directories == [keep]
+    assert runtime.java_ready() is True
+
+
+def test_failed_jvm_load_leaves_playback_working(
+    app_dir: Path, java_tree: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_windows(monkeypatch, app_dir)
+
+    def boom(path: str, **kwargs: object) -> object:
+        raise OSError("jvm.dll could not be loaded")
+
+    monkeypatch.setattr(os, "add_dll_directory", lambda path: object(), raising=False)
+    monkeypatch.setattr(runtime.ctypes, "WinDLL", boom, raising=False)
+    found = prepare(Settings())  # must not raise
+    assert found is not None
+    assert runtime.java_ready() is False
+    rows = {row.name: row for row in status(Settings())}
+    assert rows["Java menus"].found is True
+    assert "could not be loaded" in rows["Java menus"].error
+
+
+# --- status ------------------------------------------------------------------
 
 
 def test_status_reports_every_component(app_dir: Path) -> None:
@@ -85,14 +267,12 @@ def test_status_reports_every_component(app_dir: Path) -> None:
         "AACS library",
         "BD+ library",
         "Key file",
-        "Java",
-        "BD-J jar",
+        "Java menus",
     }
     # Nothing is installed in the empty app dir.
     assert rows["libmpv"].found is False
     assert rows["Key file"].found is False
-    assert rows["Java"].found is False
-    assert rows["BD-J jar"].found is False
+    assert rows["Java menus"].found is False
 
 
 def test_status_finds_a_installed_libmpv(app_dir: Path, fake_libmpv: Path) -> None:
@@ -131,24 +311,18 @@ def test_status_key_file_default_location(
     assert rows["Key file"].path.endswith(str(Path("aacs") / "KEYDB.cfg"))
 
 
-def test_status_java_and_jar(app_dir: Path, tmp_path: Path) -> None:
-    java_home = tmp_path / "jdk"
-    java_home.mkdir()
-    jar = tmp_path / "bdj.jar"
-    jar.write_bytes(b"")
-    settings = Settings()
-    settings.java_home = str(java_home)
-    settings.bdj_jar = str(jar)
-    rows = {row.name: row for row in status(settings)}
-    assert rows["Java"].found is True
-    assert rows["BD-J jar"].found is True
+def test_status_java_menus_row(app_dir: Path, java_tree: tuple[Path, Path]) -> None:
+    java, _bdj = java_tree
+    rows = {row.name: row for row in status(Settings())}
+    assert rows["Java menus"].found is True
+    assert rows["Java menus"].path == str(java)
 
 
-def test_status_java_home_must_be_a_directory(app_dir: Path, tmp_path: Path) -> None:
-    settings = Settings()
-    settings.java_home = str(tmp_path / "nowhere")
-    rows = {row.name: row for row in status(settings)}
-    assert rows["Java"].found is False
+def test_status_java_menus_needs_every_file(app_dir: Path) -> None:
+    java, _bdj = make_java_tree(app_dir)
+    (java / "bin" / "server" / "jvm.dll").unlink()
+    rows = {row.name: row for row in status(Settings())}
+    assert rows["Java menus"].found is False
 
 
 def test_runtime_module_never_imports_mpv() -> None:

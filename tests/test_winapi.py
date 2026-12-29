@@ -24,6 +24,7 @@ def test_fallbacks_do_nothing() -> None:
     winapi.keep_awake(False)  # must not raise
     winapi.style_title_bar(0, (255, 0, 0))  # must not raise
     winapi.style_title_bar(12345, (1, 2, 3))  # must not raise either
+    assert winapi.short_path("C:\\Program Files\\app") == "C:\\Program Files\\app"
 
 
 def test_colorref_is_little_endian_rgb() -> None:

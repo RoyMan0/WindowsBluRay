@@ -267,24 +267,13 @@ class SettingsDialog(QDialog):
         self._key_file_edit = self._add_path_row(
             grid, 3, "Key file", self._settings.key_file, self._pick_key_file, self._on_key_file
         )
-        self._java_home_edit = self._add_path_row(
-            grid,
-            4,
-            "Java folder",
-            self._settings.java_home,
-            self._pick_java_folder,
-            self._on_java_home,
-        )
-        self._bdj_jar_edit = self._add_path_row(
-            grid, 5, "BD-J jar", self._settings.bdj_jar, self._pick_bdj_jar, self._on_bdj_jar
-        )
 
         open_libs = QPushButton("Open library folder")
         open_libs.setAccessibleName("Open library folder")
         open_libs.clicked.connect(lambda: self._open_path(paths.libs_dir()))
-        grid.addWidget(open_libs, 6, 0, 1, 3)
+        grid.addWidget(open_libs, 4, 0, 1, 3)
 
-        grid.setRowStretch(7, 1)
+        grid.setRowStretch(5, 1)
         return page
 
     def _add_path_row(
@@ -313,26 +302,10 @@ class SettingsDialog(QDialog):
     def _on_key_file(self, text: str) -> None:
         self._settings.key_file = text.strip()
 
-    def _on_java_home(self, text: str) -> None:
-        self._settings.java_home = text.strip()
-
-    def _on_bdj_jar(self, text: str) -> None:
-        self._settings.bdj_jar = text.strip()
-
     def _pick_key_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Key file")
         if path:
             self._key_file_edit.setText(path)
-
-    def _pick_java_folder(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Java folder")
-        if path:
-            self._java_home_edit.setText(path)
-
-    def _pick_bdj_jar(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "BD-J jar", "", "JAR files (*.jar)")
-        if path:
-            self._bdj_jar_edit.setText(path)
 
     def _refresh_disc_support(self) -> None:
         """One status row per component; the key file is never opened."""

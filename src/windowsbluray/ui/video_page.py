@@ -63,6 +63,11 @@ _MENU_COMMANDS = {
     Action.MENU_PREV: "prev",  # mpv's discnav action is "prev"; there is no "back"
     Action.MENU_POPUP: "popup",
     Action.MENU_MENU: "menu",
+    # UPDATE2 D4: the remote's four colour buttons, for Java menus.
+    Action.MENU_RED: "red",
+    Action.MENU_GREEN: "green",
+    Action.MENU_YELLOW: "yellow",
+    Action.MENU_BLUE: "blue",
 }
 
 _DEINTERLACE_CYCLE = ("auto", "yes", "no")

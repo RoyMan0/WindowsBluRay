@@ -363,6 +363,11 @@ def test_perform_relays_simple_actions(qtbot: QtBot, action: Action, signal: str
         (Action.MENU_PREV, "prev"),  # mpv's action is "prev"; there is no "back"
         (Action.MENU_POPUP, "popup"),
         (Action.MENU_MENU, "menu"),
+        # UPDATE2 D4: the remote's four colour buttons.
+        (Action.MENU_RED, "red"),
+        (Action.MENU_GREEN, "green"),
+        (Action.MENU_YELLOW, "yellow"),
+        (Action.MENU_BLUE, "blue"),
     ],
 )
 def test_perform_forwards_menu_commands(qtbot: QtBot, action: Action, command: str) -> None:

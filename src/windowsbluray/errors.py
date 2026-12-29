@@ -75,7 +75,10 @@ _RULES: list[tuple[tuple[str, ...], str, str]] = [
 
 _BDJ_NOTICE_PATTERN = "uses bd-j menus"
 _BDJ_NOTICE_TITLE = "Menu needs Java"
-_BDJ_NOTICE_DETAIL = "This disc's menu needs Java, so the main title is playing instead."
+# UPDATE2 D3: the notice matches the home page's disabled-menu text.
+_BDJ_NOTICE_DETAIL = (
+    "This disc's menu needs Java, which could not be started. Use All titles instead."
+)
 
 FALLBACK_TITLE = "Playback failed"
 FALLBACK_DETAIL = "No details were recorded."

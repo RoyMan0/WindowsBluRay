@@ -33,7 +33,7 @@ from windowsbluray.ui.check_box import VisibleCheckBox
 
 NO_DISC_MESSAGE = "Insert a Blu-ray disc"
 SCANNING_MESSAGE = "Reading disc..."
-BDJ_NEEDS_JAVA = "This disc's menu needs Java. Use All titles instead."
+BDJ_NEEDS_JAVA = "This disc's menu needs Java, which could not be started. Use All titles instead."
 # FIXES B8: an ISO disc has no titles until the player loads it and the
 # editions arrive; until then the title list explains itself.
 TITLES_PENDING_MESSAGE = "Titles appear after you start playback"
