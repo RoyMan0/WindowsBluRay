@@ -557,6 +557,16 @@ Copy this list into `PROGRESS.md` as checkboxes. After each phase: `tools/check.
 - **Phase 8, packaging.** Fetch script, spec file, CI, README, THIRD_PARTY, `docs/WINDOWS_TESTING.md`.
 - **Phase 9, final review.** Reread this plan from the top and compare each requirement with the code. Fix gaps. Search for `TODO`, `pass` and `NotImplementedError`. Finish `PROGRESS.md` with "Done", "Decisions", "Known issues" and "Needs Windows check".
 
+**Phases 10 to 16 fix the problems found in review.** `FIXES.md` is their specification, including how to work and which existing tests are wrong and must be corrected. Read its introduction first. Tick each item there when it is fixed.
+
+- **Phase 10, fixes A.** `FIXES.md` Part A, items A1 to A5: real discs can play.
+- **Phase 11, fixes B1 to B6.** `FIXES.md` Part B, items B1 to B6 only: resume, player state, subtitles, chapters.
+- **Phase 12, fixes B7 to B11.** `FIXES.md` Part B, items B7 to B11 only: quality, ISO titles, switching discs, saved values, audio labels.
+- **Phase 13, fixes C.** `FIXES.md` Part C, items C1 to C7: features that were never connected.
+- **Phase 14, fixes D.** `FIXES.md` Part D, items D1 to D6: Windows and packaging.
+- **Phase 15, fixes E.** `FIXES.md` Part E, items E1 to E8: appearance.
+- **Phase 16, fixes final check.** `FIXES.md`, section Finish. Also confirm in the code that every ticked item is really fixed and has a test.
+
 `docs/WINDOWS_TESTING.md` covers, as checkboxes with expected results: first start; unencrypted folder; ISO; drive insert and eject; encrypted disc without libraries (friendly error); user-installed libraries found; HDMV menu by keyboard and mouse at 100, 125 and 150 percent scaling; BD-J disc fallback; resume after restart; 1080i content; HDR movie with Windows HDR on and off; Dolby Vision on SDR; subtitle brightness; passthrough to a receiver; fullscreen on each of two monitors; snapping; overlays following the window; battery and power switching; sleep and wake; ejecting during playback.
 
 ## 13. Done means

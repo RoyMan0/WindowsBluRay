@@ -15,6 +15,13 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 7, visual check
 - [x] Phase 8, packaging
 - [x] Phase 9, final review
+- [ ] Phase 10, fixes A
+- [ ] Phase 11, fixes B1 to B6
+- [ ] Phase 12, fixes B7 to B11
+- [ ] Phase 13, fixes C
+- [ ] Phase 14, fixes D
+- [ ] Phase 15, fixes E
+- [ ] Phase 16, fixes final check
 
 ## Decisions
 
