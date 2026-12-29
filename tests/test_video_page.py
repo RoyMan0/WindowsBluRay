@@ -15,7 +15,7 @@ from pytestqt.qtbot import QtBot
 
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.settings import Settings
-from windowsbluray.ui import theme
+from windowsbluray.ui import theme, video_page
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT
 from windowsbluray.ui.keymap import Action
 from windowsbluray.ui.overlay import OverlayWindow
@@ -730,3 +730,113 @@ def test_set_stats_source_feeds_the_panel(qtbot: QtBot) -> None:
     player.state["video"] = {"width": 1920, "height": 1080}
     page.playback_info_requested.emit()
     assert "1920x1080" in page.stats_panel.text
+
+
+# --- UPDATE2 B1: the opening message -----------------------------------------
+
+
+def test_opening_message_appears_after_half_a_second(qtbot: QtBot) -> None:
+    """B1: the message must not flash — it shows only if the disc is still
+    opening half a second after playback started."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    assert not page.message_overlay.isVisible()
+    qtbot.waitUntil(lambda: page.message_overlay.isVisible(), timeout=2000)
+    assert page.message_overlay.title == "Opening the disc"
+    assert page.message_overlay.detail == "This can take up to a minute."
+    assert page.message_overlay._close_button.text() == "Back"
+    assert not page.message_overlay.has_copy_button()
+
+
+def test_a_fast_load_never_flashes_the_opening_message(qtbot: QtBot) -> None:
+    """B1: the disc opened within the half second, so no message is shown."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page.opening_finished()
+    qtbot.wait(700)
+    assert not page.message_overlay.isVisible()
+    assert page._message_kind is None
+
+
+def test_opening_message_adds_the_elapsed_time(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B1: after five seconds the elapsed time is appended, e.g. "12 s".
+    The constants shrink so the test does not need real minutes."""
+    monkeypatch.setattr(video_page, "OPENING_DELAY_MS", 20)
+    monkeypatch.setattr(video_page, "OPENING_ELAPSED_S", 0.05)
+    monkeypatch.setattr(video_page, "OPENING_TICK_MS", 30)
+    page = make_page(qtbot)
+    page.start_playback("D")
+    qtbot.waitUntil(lambda: page.message_overlay.isVisible(), timeout=2000)
+    qtbot.waitUntil(lambda: page.message_overlay.detail.endswith(" s"), timeout=2000)
+    assert page.message_overlay.detail.startswith("This can take up to a minute.")
+
+
+def test_opening_message_back_button_goes_home(qtbot: QtBot) -> None:
+    """B1: the Back button on the opening message returns to the home page."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_opening_show()  # show it without waiting half a second
+    homes: list[bool] = []
+    page.go_home_requested.connect(lambda: homes.append(True))
+    page.message_overlay._close_button.click()
+    assert homes == [True]
+    assert not page.message_overlay.isVisible()
+
+
+def test_an_error_replaces_the_opening_message(qtbot: QtBot) -> None:
+    """B1: an error replaces the opening message and stops its timers."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_opening_show()
+    assert page.message_overlay.title == "Opening the disc"
+    page.show_error("This disc is encrypted. Playing it needs an AACS library.")
+    assert page.message_overlay.title == "This disc is encrypted"
+    assert page._opening is False
+    assert not page._opening_show_timer.isActive()
+    assert not page._opening_elapsed_timer.isActive()
+
+
+def test_a_notice_replaces_the_opening_message(qtbot: QtBot) -> None:
+    """B1: a notice replaces the opening message too."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_opening_show()
+    page.show_notice("Menu needs Java", "The main title is playing instead.")
+    assert page.message_overlay.title == "Menu needs Java"
+    assert page._opening is False
+
+
+def test_buffering_does_not_replace_the_opening_message(qtbot: QtBot) -> None:
+    """B1: only an error or a notice replaces the opening message."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_opening_show()
+    page.set_buffering(True)
+    assert page.message_overlay.title == "Opening the disc"
+    page.set_buffering(False)
+    assert page.message_overlay.title == "Opening the disc"
+    assert page.message_overlay.isVisible()
+
+
+def test_file_loaded_hides_the_opening_message(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.start_playback("D")
+    page._on_opening_show()
+    assert page.message_overlay.isVisible()
+    page.opening_finished()
+    assert not page.message_overlay.isVisible()
+    assert page._message_kind is None
+    assert not page._opening_elapsed_timer.isActive()
+
+
+def test_leaving_the_screen_ends_the_opening(qtbot: QtBot) -> None:
+    """B1: leaving the playback screen ends the opening message for good."""
+    page = make_page(qtbot)
+    page.start_playback("D")
+    assert page._opening is True
+    page.stop_playback()
+    assert page._opening is False
+    assert not page._opening_show_timer.isActive()
+    assert not page.message_overlay.isVisible()

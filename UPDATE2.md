@@ -34,9 +34,9 @@ The app has now played real discs on Windows. This update adds Java (BD-J) disc 
 
 A disc took about a minute to start, with nothing on screen to explain it. Where the time goes is not known yet. Measure first. Do not guess at optimizations.
 
-- [ ] **B1. Say what is happening.** From `load_disc` until `file_loaded`, `failed`, or leaving the screen, show the message overlay with the title "Opening the disc" and the detail "This can take up to a minute.". After 5 seconds add the elapsed time, for example "12 s". A Back button returns to the home page. An error or a notice replaces this message. The message must not flash: show it only after 0.5 seconds.
-- [ ] **B2. Log the timing.** Write these to the app log at INFO level, with seconds to one decimal: disc found to scan finished, with the number of playlists; time spent reading playlist files; `load_disc` to `file_loaded`; `file_loaded` to the first position change. Check that INFO messages really reach `app.log`: the root logger's default level is WARNING, so set it. Never log a full path, only the drive letter or the last folder name.
-- [ ] **B3. Read each file once.** Check that a scan reads each playlist file and `index.bdmv` only once, and that a new scan is not started for a disc that has just been scanned. The disc ID must not change, or saved positions are lost. Prove it with a test that counts reads.
+- [x] **B1. Say what is happening.** From `load_disc` until `file_loaded`, `failed`, or leaving the screen, show the message overlay with the title "Opening the disc" and the detail "This can take up to a minute.". After 5 seconds add the elapsed time, for example "12 s". A Back button returns to the home page. An error or a notice replaces this message. The message must not flash: show it only after 0.5 seconds.
+- [x] **B2. Log the timing.** Write these to the app log at INFO level, with seconds to one decimal: disc found to scan finished, with the number of playlists; time spent reading playlist files; `load_disc` to `file_loaded`; `file_loaded` to the first position change. Check that INFO messages really reach `app.log`: the root logger's default level is WARNING, so set it. Never log a full path, only the drive letter or the last folder name.
+- [x] **B3. Read each file once.** Check that a scan reads each playlist file and `index.bdmv` only once, and that a new scan is not started for a disc that has just been scanned. The disc ID must not change, or saved positions are lost. Prove it with a test that counts reads.
 
 ## Part C: Java files for the build (phase 19)
 

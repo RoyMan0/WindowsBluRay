@@ -13,6 +13,7 @@ pointer is over them.
 from __future__ import annotations
 
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 
@@ -41,6 +42,16 @@ log = logging.getLogger(__name__)
 
 HIDE_AFTER_MS = 2500  # controls hide after 2.5 s without mouse movement
 RECENT_LOG_LINES = 50  # warn and error lines kept for the BD-J notice
+
+# UPDATE2 B1: the disc can take about a minute to open, with nothing on screen
+# to explain it. The opening message shows only after half a second, so a fast
+# load never flashes it; after five seconds the elapsed time is appended and
+# kept current once per second.
+OPENING_DELAY_MS = 500
+OPENING_ELAPSED_S = 5.0
+OPENING_TICK_MS = 1000
+OPENING_TITLE = "Opening the disc"
+OPENING_DETAIL = "This can take up to a minute."
 
 # Key map actions that forward straight to a disc-menu command (section 8.6).
 _MENU_COMMANDS = {
@@ -126,6 +137,16 @@ class VideoPage(QWidget):
         self.message_overlay = MessageOverlay(self)
         self.message_overlay.closed.connect(self._on_message_closed)
         self.toast = Toast(self)  # UPDATE2 A4: "Audio: ..." / "Subtitles: ..."
+        # UPDATE2 B1: the opening message and its two timers.
+        self._opening = False
+        self._opening_started = 0.0
+        self._opening_show_timer = QTimer(self)
+        self._opening_show_timer.setSingleShot(True)
+        self._opening_show_timer.setInterval(OPENING_DELAY_MS)
+        self._opening_show_timer.timeout.connect(self._on_opening_show)
+        self._opening_elapsed_timer = QTimer(self)
+        self._opening_elapsed_timer.setInterval(OPENING_TICK_MS)
+        self._opening_elapsed_timer.timeout.connect(self._on_opening_elapsed)
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
@@ -217,15 +238,60 @@ class VideoPage(QWidget):
         self.surface.set_menu_mode(False)
         self.surface.set_cursor_hidden(False)
         self.stats_panel.hide()
+        self._start_opening()  # UPDATE2 B1: the disc may take a minute to open
         self._activity()
 
     def stop_playback(self) -> None:
         """Leave the playback screen: hide every overlay and stop the timer."""
         self._hide_timer.stop()
+        self._opening = False  # UPDATE2 B1: leaving the screen ends the message
+        self._opening_show_timer.stop()
+        self._opening_elapsed_timer.stop()
         self.close_popups()
         for overlay in self._all_overlays():
             overlay.hide()
         self.surface.set_cursor_hidden(False)
+
+    # --- the opening message (UPDATE2 B1) ----------------------------------
+
+    def _start_opening(self) -> None:
+        """Arm the "Opening the disc" message. It shows only if the file has
+        not loaded within half a second, so a fast load never flashes it."""
+        self._opening = True
+        self._opening_started = time.monotonic()
+        self._opening_show_timer.start()
+
+    def _on_opening_show(self) -> None:
+        if not self._opening or self._message_kind is not None:
+            return  # an error, notice or buffering message owns the overlay
+        self._message_kind = "opening"
+        self._set_opening_message()
+        self.message_overlay.show()
+        self._place_overlays()
+        self._opening_elapsed_timer.start()
+
+    def _set_opening_message(self) -> None:
+        detail = OPENING_DETAIL
+        elapsed = time.monotonic() - self._opening_started
+        if elapsed >= OPENING_ELAPSED_S:
+            detail = f"{OPENING_DETAIL} {int(elapsed)} s"
+        self.message_overlay.set_message(OPENING_TITLE, detail, button_text="Back")
+
+    def _on_opening_elapsed(self) -> None:
+        if self._message_kind != "opening":
+            self._opening_elapsed_timer.stop()
+            return
+        self._set_opening_message()
+        self._place_overlays()
+
+    def opening_finished(self) -> None:
+        """UPDATE2 B1: the disc opened (FILE_LOADED); the message goes away."""
+        self._opening = False
+        self._opening_show_timer.stop()
+        self._opening_elapsed_timer.stop()
+        if self._message_kind == "opening":
+            self._message_kind = None
+            self.message_overlay.hide()
 
     # --- state from the player ----------------------------------------------
 
@@ -276,7 +342,15 @@ class VideoPage(QWidget):
         self.bottom_bar.set_passthrough(enabled)
 
     def set_buffering(self, buffering: bool) -> None:
-        if buffering and not self._error_open and self._message_kind != "notice":
+        if (
+            buffering
+            and not self._error_open
+            and self._message_kind
+            not in (
+                "notice",
+                "opening",
+            )
+        ):
             self._message_kind = "buffering"
             self.message_overlay.set_message("Buffering...", "", copy_text=None)
             self.message_overlay.show()
@@ -301,6 +375,9 @@ class VideoPage(QWidget):
         """Show a failure message; every error screen has a Copy details button."""
         title, _, detail = message.partition(". ")
         self._error_open = True
+        self._opening = False  # UPDATE2 B1: an error replaces the opening message
+        self._opening_show_timer.stop()
+        self._opening_elapsed_timer.stop()
         self._message_kind = "error"
         self.close_popups()
         self.message_overlay.set_message(title, detail, copy_text=message)
@@ -308,6 +385,9 @@ class VideoPage(QWidget):
         self._place_overlays()
 
     def show_notice(self, title: str, detail: str) -> None:
+        self._opening = False  # UPDATE2 B1: a notice replaces it too
+        self._opening_show_timer.stop()
+        self._opening_elapsed_timer.stop()
         self._message_kind = "notice"
         self.message_overlay.set_message(title, detail, copy_text=None)
         self.message_overlay.show()
@@ -507,6 +587,14 @@ class VideoPage(QWidget):
             self._message_kind = None
             self.message_overlay.hide()
             self.error_closed.emit()
+        elif self._message_kind == "opening":
+            # UPDATE2 B1: the Back button returns to the home page.
+            self._opening = False
+            self._opening_show_timer.stop()
+            self._opening_elapsed_timer.stop()
+            self._message_kind = None
+            self.message_overlay.hide()
+            self.go_home_requested.emit()
         elif self._message_kind is not None:
             self._message_kind = None
             self.message_overlay.hide()

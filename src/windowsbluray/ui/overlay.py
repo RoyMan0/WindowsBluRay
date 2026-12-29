@@ -149,14 +149,23 @@ class MessageOverlay(OverlayWindow):
         self._copy_text = ""
         self._copy_enabled = False
 
-    def set_message(self, title: str, detail: str, copy_text: str | None = None) -> None:
-        """Show ``title`` and ``detail``; ``copy_text`` adds the copy button."""
+    def set_message(
+        self,
+        title: str,
+        detail: str,
+        copy_text: str | None = None,
+        button_text: str = "Close",
+    ) -> None:
+        """Show ``title`` and ``detail``; ``copy_text`` adds the copy button.
+        ``button_text`` renames the close button — the opening message uses
+        "Back" and returns to the home page (UPDATE2 B1)."""
         self._title.setText(title)
         self._detail.setText(detail)
         self._detail.setVisible(bool(detail))
         self._copy_text = copy_text or ""
         self._copy_enabled = copy_text is not None
         self._copy_button.setVisible(self._copy_enabled)
+        self._close_button.setText(button_text)
         self.adjustSize()
 
     @property

@@ -154,6 +154,10 @@ class MainWindow(QMainWindow):
         self._monitor = monitor if monitor is not None else DriveMonitor(self)
         self._initial_path = initial_path
         self._disc: DiscInfo | None = None
+        # UPDATE2 B3: the source of the scan that is in flight, so an insert
+        # event next to the initial-path scan cannot scan the same disc
+        # twice. Cleared when the result arrives.
+        self._scanning_path: str | None = None
         # FIXES C4: the drives that hold a disc, fed by the insert/remove
         # events; the home page's picker lists them.
         self._drive_discs: list[str] = []
@@ -328,12 +332,20 @@ class MainWindow(QMainWindow):
     # --- scanning ----------------------------------------------------------
 
     def scan(self, path: str) -> None:
+        # UPDATE2 B3: a disc that is being scanned, or whose disc is already
+        # on screen, is not scanned again — the monitor's insert event next
+        # to the initial-path scan must not start a second scan of it.
+        if self._scanning_path is not None and _same_root(self._scanning_path, path):
+            return
+        if self._disc is not None and _same_root(self._disc.device, path):
+            return
         # FIXES B9: dropping a folder or ISO while a movie plays replaces the
         # current disc without stopping, so the wrong position would be
         # saved under the new disc's id. Leave playback properly first.
         if self._stack.currentWidget() is self._video:
             self._go_home()
         self._home.set_scanning(True)
+        self._scanning_path = path
         self._monitor.request_scan(path)
 
     def show_disc(self, info: DiscInfo) -> None:
@@ -346,10 +358,12 @@ class MainWindow(QMainWindow):
         self._home.set_resume(entry.position if entry is not None else None)
 
     def _on_disc_ready(self, info: DiscInfo) -> None:
+        self._scanning_path = None  # UPDATE2 B3: the pending scan is over
         self.show_disc(info)
 
     def _on_scan_failed(self, message: str) -> None:
         log.warning("scan failed: %s", message)
+        self._scanning_path = None  # UPDATE2 B3: a failed scan may be retried
         self._home.set_scanning(False)
         self._disc = None
         self._home.set_disc(None)
@@ -463,9 +477,11 @@ class MainWindow(QMainWindow):
 
     def _on_file_loaded(self) -> None:
         """FIXES C2/C7: FILE_LOADED confirms the movie is playing, so the
-        awake request is held there too (B1 sets the position there)."""
+        awake request is held there too (B1 sets the position there).
+        UPDATE2 B1: the "Opening the disc" message ends here."""
         if self._stack.currentWidget() is self._video:
             winapi.keep_awake(True)
+        self._video.opening_finished()
 
     def _on_playback_failed(self, _message: str) -> None:
         winapi.keep_awake(False)  # FIXES C2: an error releases the request

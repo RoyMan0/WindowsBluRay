@@ -77,6 +77,9 @@ def configure_logging() -> None:
         _log_handler.close()
     root.addHandler(handler)
     _log_handler = handler
+    # UPDATE2 B2: the root logger defaults to WARNING, which would keep the
+    # INFO timing lines from ever reaching the log file.
+    root.setLevel(logging.INFO)
 
 
 def run_self_test(settings: Settings, report_path: Path) -> int:

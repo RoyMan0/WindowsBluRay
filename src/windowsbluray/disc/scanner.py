@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import time
 from pathlib import Path
 
 from windowsbluray import winapi
@@ -29,6 +30,21 @@ _PLAYLIST_RE = re.compile(r"^(\d{5})\.mpls$", re.IGNORECASE)
 
 class DiscError(Exception):
     """A friendly, user-facing failure message."""
+
+
+def short_source(path: str | Path) -> str:
+    """The drive letter, or the last folder or file name — never a full path.
+
+    UPDATE2 B2: the app log must not carry the user's folder names, so every
+    log line about a disc names it by its drive letter (``E:``) or by the
+    last name in its path (``movie.iso``). Both separators are split on:
+    the app runs on Windows, but its tests may feed either form.
+    """
+    text = str(path).strip().rstrip("/\\")
+    match = _DRIVE_RE.match(text)
+    if match is not None:
+        return match.group(1).upper() + ":"
+    return re.split(r"[\\/]", text)[-1] or text
 
 
 def _find_child_dir(folder: Path, name: str) -> Path | None:
@@ -95,6 +111,7 @@ def _read_playlists(bdmv: Path) -> tuple[list[tuple[str, bytes]], list[Title]]:
 
     raw: list[tuple[str, bytes]] = []
     titles: list[Title] = []
+    started = time.monotonic()  # UPDATE2 B2: how long the playlist reads take
     for position, path in enumerate(files, start=1):
         try:
             data = path.read_bytes()
@@ -108,17 +125,38 @@ def _read_playlists(bdmv: Path) -> tuple[list[tuple[str, bytes]], list[Title]]:
             titles.append(parse_mpls(data, playlist))
         except MplsError as exc:
             log.warning("skipping bad playlist %s: %s", path.name, exc)
+    log.info(
+        "read %d playlist files in %.1f s",
+        len(raw),
+        time.monotonic() - started,
+    )
     return raw, titles
 
 
-def _folder_disc_id(bdmv: Path, raw: list[tuple[str, bytes]]) -> str:
-    digest = hashlib.sha256()
+def _read_index(bdmv: Path) -> bytes | None:
+    """Read ``BDMV/index.bdmv`` exactly once per scan (UPDATE2 B3).
+
+    The same bytes feed the menu/UHD parse and the disc ID hash, so the
+    file is read a single time. ``None`` means no file or an unreadable
+    one, which parses as UNKNOWN like a missing file.
+    """
     index_file = _find_child_file(bdmv, "index.bdmv")
-    if index_file is not None:
-        try:
-            digest.update(index_file.read_bytes())
-        except OSError as exc:
-            log.warning("index.bdmv could not be read: %s", exc)
+    if index_file is None:
+        return None
+    try:
+        return index_file.read_bytes()
+    except OSError as exc:
+        log.warning("index.bdmv could not be read: %s", exc)
+        return None
+
+
+def _folder_disc_id(index_data: bytes | None, raw: list[tuple[str, bytes]]) -> str:
+    """The disc ID. Its hash inputs stay exactly what they were before B3 —
+    the index bytes, then the sorted filename/content pairs of the playlists
+    — so saved positions survive the single-read change."""
+    digest = hashlib.sha256()
+    if index_data is not None:
+        digest.update(index_data)
     for name, data in sorted(raw):
         digest.update(name.encode("utf-8"))
         digest.update(data)
@@ -132,20 +170,19 @@ def _open_folder(root: Path, kind: SourceKind, device: str) -> DiscInfo:
     raw, titles = _read_playlists(bdmv)
     if not titles:
         raise DiscError("This disc does not contain any playable Blu-ray titles.")
-    index_file = _find_child_file(bdmv, "index.bdmv")
-    index: IndexInfo = IndexInfo(menu=MenuKind.UNKNOWN, is_uhd=False)
-    if index_file is not None:
-        try:
-            index = parse_index(index_file.read_bytes())
-        except OSError as exc:
-            log.warning("index.bdmv could not be read: %s", exc)
+    index_data = _read_index(bdmv)
+    index: IndexInfo = (
+        parse_index(index_data)
+        if index_data is not None
+        else IndexInfo(menu=MenuKind.UNKNOWN, is_uhd=False)
+    )
     encrypted = _find_child_dir(root, "AACS") is not None
     return DiscInfo(
         kind=kind,
         device=device,
         root=root,
         name=_disc_name(root, kind),
-        disc_id=_folder_disc_id(bdmv, raw),
+        disc_id=_folder_disc_id(index_data, raw),
         is_uhd=index.is_uhd,
         menu=index.menu,
         titles=tuple(titles),

@@ -154,6 +154,11 @@ class MpvPlayer(PlayerBase):
         # FIXES B1: no playlist or position exists until a file has loaded.
         self._loaded = False
         self._start = 0.0
+        # UPDATE2 B2: the opening timings behind the INFO log lines. Every
+        # load_disc re-arms them, so each opening is timed on its own.
+        self._load_started: float | None = None
+        self._loaded_at: float | None = None
+        self._first_position_logged = False
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -293,6 +298,10 @@ class MpvPlayer(PlayerBase):
             return
         position = float(value)
         self._state["position"] = position
+        if self._loaded_at is not None and not self._first_position_logged:
+            # UPDATE2 B2: file_loaded to the first position change, logged once.
+            self._first_position_logged = True
+            log.info("first position after load in %.1f s", time.monotonic() - self._loaded_at)
         now = time.monotonic()
         if now - self._last_position >= POSITION_INTERVAL:
             self._last_position = now
@@ -351,6 +360,10 @@ class MpvPlayer(PlayerBase):
         # duration and playlist under the new disc's id.
         self._loaded = False
         self._start = start
+        # UPDATE2 B2: time this opening from load_disc until the file loads.
+        self._load_started = time.monotonic()
+        self._loaded_at = None
+        self._first_position_logged = False
         self._reset_playback_state()
         self._set_property("bluray-device", device)
         # FIXES B4: mpv keeps pause and the track choice between files, so
@@ -525,6 +538,11 @@ class MpvPlayer(PlayerBase):
             # load_disc asked for it.
             self._loaded = True
             self._state["position"] = self._start
+            if self._load_started is not None:
+                # UPDATE2 B2: load_disc to file_loaded, one decimal place.
+                log.info("file loaded in %.1f s", time.monotonic() - self._load_started)
+                self._load_started = None
+                self._loaded_at = time.monotonic()
             self.file_loaded.emit()
             return
         if value != event_ids.END_FILE:

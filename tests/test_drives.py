@@ -7,12 +7,16 @@ offscreen platform.
 
 from __future__ import annotations
 
+import dataclasses
+import logging
+import re
+
 import pytest
 from pytestqt.qtbot import QtBot
 
 from windowsbluray.disc import drives, scanner
 from windowsbluray.disc.drives import DriveMonitor, DriveWorker
-from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind
+from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 
 
 def _worker(inserted: list[str], has_disc: bool = True) -> DriveWorker:
@@ -160,6 +164,44 @@ def test_scan_reports_an_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> No
     worker.scan("/disc")
     assert len(failed) == 1
     assert "could not be read" in failed[0]
+
+
+# --- Phase 18, UPDATE2 B2: the scan timing ------------------------------------
+
+
+def test_scan_logs_the_time_and_the_playlist_count(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """B2: disc found to scan finished is logged at INFO, with the number of
+    playlists and seconds to one decimal; the log carries the drive letter or
+    the last folder or file name, never a full path."""
+    title = Title(
+        playlist=800,
+        duration=1.0,
+        clips=(),
+        chapters=(),
+        angles=1,
+        video=(),
+        audio=(),
+        subtitles=(),
+    )
+    info = dataclasses.replace(_info(), titles=(title, title))
+    monkeypatch.setattr(drives, "open_source", lambda _path: info)
+    worker = DriveWorker()
+    with caplog.at_level(logging.INFO, logger="windowsbluray.disc.drives"):
+        worker.scan("E:\\")
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "E:" in message and "2 playlists" in message and re.search(r"\d+\.\d s", message)
+        for message in messages
+    )
+    assert not any("E:\\" in message for message in messages)
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="windowsbluray.disc.drives"):
+        worker.scan("C:\\Movies\\SECRET\\movie.iso")
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("movie.iso" in message for message in messages)
+    assert not any("SECRET" in message or "Movies" in message for message in messages)
 
 
 # --- DriveMonitor -----------------------------------------------------------

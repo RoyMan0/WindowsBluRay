@@ -8,6 +8,8 @@ runs against the stub. The stub records everything the player asks libmpv to do.
 from __future__ import annotations
 
 import ast
+import logging
+import re
 from pathlib import Path
 
 import mpv_stub
@@ -383,6 +385,52 @@ def test_file_loaded_emits(player: MpvPlayer) -> None:
     player.file_loaded.connect(lambda: loaded.append(True))
     player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
     assert loaded == [True]
+
+
+# --- Phase 18, UPDATE2 B2: the opening timing ---------------------------------
+
+
+def test_load_disc_to_file_loaded_is_logged(
+    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """B2: load_disc to file_loaded is logged at INFO, seconds to one
+    decimal."""
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "longest")
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert any(
+        "file loaded" in record.getMessage() and re.search(r"\d+\.\d s", record.getMessage())
+        for record in caplog.records
+    )
+
+
+def test_first_position_after_load_is_logged_once(
+    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """B2: file_loaded to the first position change is logged once, with
+    seconds to one decimal."""
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "longest")
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+        player._m.change("time-pos", 1.0)
+        player._m.change("time-pos", 1.2)
+    firsts = [
+        record.getMessage() for record in caplog.records if "first position" in record.getMessage()
+    ]
+    assert len(firsts) == 1
+    assert re.search(r"\d+\.\d s", firsts[0])
+
+
+def test_the_opening_timing_is_rearmed_by_every_load_disc(
+    player: MpvPlayer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """B2: a second load_disc times the new opening, not the old one."""
+    with caplog.at_level(logging.INFO, logger="windowsbluray.player.mpv_player"):
+        player.load_disc("E:", "longest")
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+        player.load_disc("F:", "longest")
+        player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    assert sum(1 for record in caplog.records if "file loaded" in record.getMessage()) == 2
 
 
 # --- None properties and state ---------------------------------------------

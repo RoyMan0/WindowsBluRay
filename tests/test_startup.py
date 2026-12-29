@@ -136,6 +136,18 @@ def test_configure_logging_twice_does_not_duplicate_lines() -> None:
     assert text.count("only once") == 1
 
 
+# --- Phase 18, UPDATE2 B2: the timing logs reach the file --------------------
+
+
+def test_info_messages_reach_the_app_log() -> None:
+    """B2: the root logger's default level is WARNING, so INFO messages
+    never reached app.log; configure_logging must set the level."""
+    entry.configure_logging()
+    logging.getLogger("windowsbluray.b2").info("opening took 12.3 s")
+    text = paths.app_log().read_text(encoding="utf-8")
+    assert "opening took 12.3 s" in text
+
+
 # --- Phase 13, FIXES C3: no Windows disk-error dialogs ----------------------
 
 

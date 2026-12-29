@@ -1430,3 +1430,88 @@ def test_closing_after_loading_another_disc_keeps_its_resume_empty(
     win.show_disc(make_disc(disc_id="second"))
     win.close()
     assert store.get("second") is None
+
+
+# --- Phase 18, UPDATE2 B1: the opening message --------------------------------
+
+
+def test_opening_message_shows_while_the_disc_opens(qtbot: QtBot, tmp_path: Path) -> None:
+    """B1: from load_disc until file_loaded the message overlay says what is
+    happening, and the file loading ends it."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    qtbot.waitUntil(lambda: win._video.message_overlay.isVisible(), timeout=2000)
+    assert win._video.message_overlay.title == "Opening the disc"
+    assert win._video.message_overlay.detail == "This can take up to a minute."
+    player.mark_loaded()
+    assert not win._video.message_overlay.isVisible()
+
+
+def test_opening_message_back_button_goes_home(qtbot: QtBot, tmp_path: Path) -> None:
+    """B1: the Back button on the opening message returns to the home page
+    and stops the player."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._video._on_opening_show()
+    win._video.message_overlay.closed.emit()
+    assert win._stack.currentIndex() == 0
+    assert player.called("stop")
+
+
+def test_no_opening_message_when_the_file_loads_fast(qtbot: QtBot, tmp_path: Path) -> None:
+    """B1: a disc that opens within half a second never flashes the message."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win.show()
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    player.mark_loaded()
+    qtbot.wait(700)
+    assert not win._video.message_overlay.isVisible()
+
+
+# --- Phase 18, UPDATE2 B3: no second scan of the same disc -------------------
+
+
+def test_an_insert_event_does_not_rescan_a_disc_being_scanned(qtbot: QtBot, tmp_path: Path) -> None:
+    """B3: the initial-path scan is still in flight when the monitor notices
+    the same disc; the insert event must not start a second scan."""
+    win, _, mon = make_window(qtbot, tmp_path, initial_path="E:\\")
+    win.start()
+    assert mon.scan_requests == ["E:\\"]
+    mon.disc_inserted.emit("E:\\")
+    assert mon.scan_requests == ["E:\\"]
+
+
+def test_a_disc_on_screen_is_not_scanned_again(qtbot: QtBot, tmp_path: Path) -> None:
+    """B3: the disc has just been scanned and is on screen; neither the
+    insert event nor a re-pick of the same source starts a new scan."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_inserted.emit("E:\\")
+    mon.disc_ready.emit(make_disc(device="E:"))
+    mon.scan_requests.clear()
+    mon.disc_inserted.emit("E:\\")
+    assert mon.scan_requests == []
+    win.scan("E:\\")
+    assert mon.scan_requests == []
+
+
+def test_a_failed_scan_can_be_retried(qtbot: QtBot, tmp_path: Path) -> None:
+    """B3: the pending path is cleared when the result arrives, so a disc
+    that failed to scan is scanned again on the next event."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    win.scan("E:\\")
+    mon.scan_failed.emit("bad disc")
+    mon.disc_inserted.emit("E:\\")
+    assert mon.scan_requests == ["E:\\", "E:\\"]
+
+
+def test_a_different_source_is_scanned_while_one_is_in_flight(qtbot: QtBot, tmp_path: Path) -> None:
+    """B3: the skip is per source — another disc still scans."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    win.scan("E:\\")
+    win.scan("F:\\")
+    assert mon.scan_requests == ["E:\\", "F:\\"]

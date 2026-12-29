@@ -23,7 +23,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 15, fixes E
 - [x] Phase 16, fixes final check
 - [x] Phase 17, update A
-- [ ] Phase 18, update B
+- [x] Phase 18, update B
 - [ ] Phase 19, update C
 - [ ] Phase 20, update D
 - [ ] Phase 21, update E
@@ -31,6 +31,69 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 ## Decisions
 
+- Phase 18 plan, decided up front: `UPDATE2.md` Part B items B1 to B3 only,
+  each with a failing test first, then the fix, then the box in `UPDATE2.md`
+  is ticked. B1: the video page arms an "opening" state when a playback
+  starts (`start_playback`, which runs right before `load_disc`); a 0.5 s
+  single-shot timer then shows the message overlay "Opening the disc" /
+  "This can take up to a minute." only if the file has not loaded yet, so a
+  fast load never flashes it. After 5 s the elapsed seconds are appended
+  ("12 s") and kept current once per second; the overlay's button reads
+  "Back" and goes to the home page (`go_home_requested`). An error or a
+  notice replaces the message and stops the timers; `file_loaded`
+  (`MainWindow._on_file_loaded` calls `video.opening_finished()`) and
+  leaving the screen (`stop_playback`) end it; buffering does not replace
+  it. `MessageOverlay.set_message` gains a `button_text` argument, default
+  "Close". B2: `configure_logging` sets the root logger to INFO, because its
+  default is WARNING and INFO messages never reached `app.log`; four INFO
+  logs with seconds to one decimal — scan finished with the playlist count
+  (in `DriveWorker.scan`), playlist-file read time (in the scanner),
+  `load_disc` to `file_loaded` and `file_loaded` to the first position
+  (both in `MpvPlayer`). A new pure `scanner.short_source()` keeps full
+  paths out of the logs: the drive letter, or the last folder or file name.
+  B3: the scanner reads `index.bdmv` exactly once per scan — it was read
+  twice, once for the disc ID hash and once for parsing; the disc ID hash
+  inputs stay identical (index bytes, then the sorted filename/content of
+  the playlists), so saved positions survive. `MainWindow.scan()` skips a
+  source that is already being scanned or whose disc is on screen, so an
+  insert event next to the initial-path scan cannot start a second scan of
+  the same disc; the pending path is cleared when the result arrives.
+- Phase 18 B1/B2 implementation notes, recorded as the work landed. B1:
+  `MessageOverlay.set_message` gained `button_text` (default "Close"); the
+  opening message uses "Back" and emits `go_home_requested` through
+  `_on_message_closed`. `VideoPage` arms the opening state in
+  `start_playback` (`_start_opening`), shows the message only from a 0.5 s
+  single-shot timer (`OPENING_DELAY_MS`), appends the elapsed seconds once
+  `OPENING_ELAPSED_S` (5 s) and refreshes every `OPENING_TICK_MS` (1 s);
+  `_message_kind` gains `"opening"`, and buffering no longer replaces it —
+  only an error or a notice does, and both stop the two timers.
+  `opening_finished()` (called from `MainWindow._on_file_loaded`) and
+  `stop_playback()` end it for good. B2: `configure_logging()` sets the root
+  logger to INFO so the timing lines reach `app.log` at all; the four INFO
+  lines are "scanned <short> in X.X s: N playlists" (`DriveWorker.scan`),
+  "read N playlist files in X.X s" (`scanner._read_playlists`), "file loaded
+  in X.X s" and "first position after load in X.X s" (`MpvPlayer`, re-armed
+  by every `load_disc`, the position line logged once per opening).
+  `scanner.short_source()` splits on both separators, because the app runs
+  on Windows but its tests feed it Linux paths; the scan-failure warning
+  now logs the short name too, so no log line carries a full path.
+  `video_page.py` is now about 728 lines and `main_window.py` about 772,
+  past the 350 guideline for the reasons already recorded in Phases 3, 5,
+  6 and 17; `mpv_player.py` about 593.
+- Phase 18 B3 implementation notes, recorded as the work landed. B3:
+  `scanner._read_index()` reads `BDMV/index.bdmv` exactly once per scan and
+  hands the bytes to both `parse_index` and `_folder_disc_id`, whose hash
+  inputs stay exactly as they were (the index bytes, then the sorted
+  filename/content pairs of the playlists). `test_disc_id_keeps_its_hash_inputs`
+  pins that recipe — it passes against the old code too, and its job is to
+  fail if the refactor changes the ID, which would lose saved positions;
+  `test_a_scan_reads_each_file_exactly_once` counts `Path.read_bytes` calls
+  during a scan (the index used to be read twice). `MainWindow` tracks the
+  in-flight scan in `_scanning_path` and skips a scan whose source is
+  already being scanned or whose disc is already on screen, compared with
+  `_same_root` so `E:\` and `E:` are the same drive; the pending path is
+  cleared in `_on_disc_ready` and `_on_scan_failed`, so a failed scan stays
+  retryable and a different source still scans.
 - Phase 17 plan, decided up front: `UPDATE2.md` Part A items A1 to A6 only,
   each with a failing test first, then the fix, then the box in `UPDATE2.md`
   is ticked. A1: `MpvPlayer.load_disc` sets `aid=auto` and `sid=auto` for the
@@ -859,6 +922,25 @@ A1 to A4 (the menu's track choices, the block 1 PID layout on real discs,
 the `src-id`/`pid` match, the toast rendering) still needs a Windows check;
 everything here runs against stubs and the offscreen platform.
 
+Phase 18, update B, is complete: `.venv/bin/python tools/check.py` passes
+with 837 tests. Every item got a failing test first: B1 the video page shows
+"Opening the disc" / "This can take up to a minute." from `load_disc` until
+`file_loaded`, `failed` or leaving the screen — only after half a second, so
+a fast load never flashes it — with the elapsed seconds appended after five
+("12 s"), a Back button that returns to the home page, and an error or a
+notice replacing it; B2 four INFO timing lines with seconds to one decimal
+reach `app.log` (the root logger now sits at INFO, not its WARNING default)
+— disc found to scan finished with the playlist count, playlist-file read
+time, `load_disc` to `file_loaded`, and `file_loaded` to the first position
+change — and no log line carries a full path any more; B3 a scan reads each
+playlist file and `index.bdmv` exactly once (the index used to be read
+twice), `MainWindow` never starts a second scan for a disc that is being
+scanned or already on screen, and the disc ID's hash inputs are pinned by a
+test so saved positions survive. The real opening times behind B1 and B2
+(how long a real disc actually takes, and the INFO lines in the real
+`app.log`) still need a Windows check; everything here runs against stubs
+and the offscreen platform.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1036,3 +1118,11 @@ everything here runs against stubs and the offscreen platform.
   (A2/A3); that the toast renders over the mpv surface without stealing
   focus and lets clicks through (A4); and that the More popup's brightness
   row shows the popup's background on Windows (A6).
+- The Phase 18 items on a real machine: that the "Opening the disc" message
+  shows over the mpv surface while a real disc opens, without stealing
+  focus, and that its Back button leaves playback cleanly (B1); that the
+  four INFO timing lines really land in `app.log` on Windows and what a
+  real disc's opening times turn out to be — the dev machine has no disc, so
+  every number here comes from stubs (B2); and that the insert-event versus
+  initial-path race B3 guards against behaves the same with the real
+  `DriveMonitor` thread (B3 — the tests use a stub monitor).

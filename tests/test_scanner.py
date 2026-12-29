@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import sys
 from pathlib import Path
 
@@ -10,7 +12,12 @@ import builders
 import pytest
 
 from windowsbluray.disc.models import MenuKind, SourceKind, Title
-from windowsbluray.disc.scanner import DiscError, open_source, visible_titles
+from windowsbluray.disc.scanner import (
+    DiscError,
+    open_source,
+    short_source,
+    visible_titles,
+)
 
 FOUR_MIB = 4 * 1024 * 1024
 
@@ -367,3 +374,83 @@ def test_visible_titles_show_all_keeps_duplicates_and_short_titles() -> None:
         make_title(802, 60.0),
     )
     assert [t.playlist for t in visible_titles(titles, show_all=True)] == [800, 801, 802]
+
+
+# --- Phase 18, UPDATE2 B2: the scan timing ------------------------------------
+
+
+def test_short_source_never_carries_a_full_path(tmp_path: Path) -> None:
+    """B2: the app log carries the drive letter or the last folder or file
+    name, never a full path."""
+    assert short_source("E:\\") == "E:"
+    assert short_source("e:") == "E:"
+    assert short_source("E:/") == "E:"
+    assert short_source(str(tmp_path / "MY_MOVIE")) == "MY_MOVIE"
+    assert short_source(str(tmp_path / "MY_MOVIE.iso")) == "MY_MOVIE.iso"
+    assert short_source(tmp_path / "BDMV" / "index.bdmv") == "index.bdmv"
+
+
+def test_scan_logs_the_playlist_read_time(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """B2: the time spent reading playlist files is logged at INFO, with
+    seconds to one decimal."""
+    root = write_disc(
+        tmp_path / "TIMED",
+        playlists={"00800.mpls": make_mpls(7200), "00801.mpls": make_mpls(600)},
+    )
+    with caplog.at_level(logging.INFO, logger="windowsbluray.disc.scanner"):
+        info = open_source(root)
+    assert len(info.titles) == 2
+    assert any(
+        "playlist files" in record.getMessage() and re.search(r"\d+\.\d s", record.getMessage())
+        for record in caplog.records
+    )
+
+
+# --- Phase 18, UPDATE2 B3: read each file once --------------------------------
+
+
+def test_a_scan_reads_each_file_exactly_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B3: every playlist file and index.bdmv is read exactly once per scan.
+    The index used to be read twice — once for the disc ID hash, once for
+    parsing — which is what this test counts."""
+    root = write_disc(
+        tmp_path / "COUNTED",
+        playlists={"00800.mpls": make_mpls(7200), "00801.mpls": make_mpls(600)},
+    )
+    counts: dict[str, int] = {}
+    original = Path.read_bytes
+
+    def counting_read(self: Path) -> bytes:
+        counts[self.name] = counts.get(self.name, 0) + 1
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", counting_read)
+    info = open_source(root)
+    assert len(info.titles) == 2
+    assert counts["00800.mpls"] == 1
+    assert counts["00801.mpls"] == 1
+    assert counts["index.bdmv"] == 1
+
+
+def test_disc_id_keeps_its_hash_inputs(tmp_path: Path) -> None:
+    """B3: reading each file once must not change the disc ID — the hash
+    inputs stay the index bytes, then the sorted filename/content pairs of
+    the playlists — or saved positions are lost. This test passes against
+    the old code too; its job is to fail if the refactor changes the ID."""
+    index_bytes = builders.index_file(version=b"0300", top="HDMV", top_id=1)
+    playlist_a = make_mpls(7200, "00001")
+    playlist_b = make_mpls(600, "00002")
+    root = write_disc(
+        tmp_path / "HASHED",
+        playlists={"00800.mpls": playlist_a, "00801.mpls": playlist_b},
+        index=index_bytes,
+    )
+    info = open_source(root)
+    digest = hashlib.sha256()
+    digest.update(index_bytes)
+    for name, data in sorted([("00800.mpls", playlist_a), ("00801.mpls", playlist_b)]):
+        digest.update(name.encode("utf-8"))
+        digest.update(data)
+    assert info.disc_id == digest.hexdigest()[:32]

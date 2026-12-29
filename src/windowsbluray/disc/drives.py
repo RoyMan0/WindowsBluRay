@@ -15,6 +15,7 @@ functions, so the tests never need a real optical drive.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
 
 from windowsbluray import winapi
 from windowsbluray.disc.models import DiscInfo
-from windowsbluray.disc.scanner import DiscError, open_source
+from windowsbluray.disc.scanner import DiscError, open_source, short_source
 
 log = logging.getLogger(__name__)
 
@@ -83,14 +84,24 @@ class DriveWorker(QObject):
     @Slot(str)
     def scan(self, path: str) -> None:
         """Parse a disc source off the UI thread and report the result."""
+        started = time.monotonic()  # UPDATE2 B2: disc found to scan finished
+        short = short_source(path)  # the log never carries a full path
         try:
             info: DiscInfo = open_source(path)
         except DiscError as exc:
             self.scan_failed.emit(str(exc))
         except Exception as exc:
-            log.warning("scanning %s failed", path, exc_info=True)
+            log.warning("scanning %s failed", short, exc_info=True)
             self.scan_failed.emit(f"The disc could not be read: {exc}")
         else:
+            count = len(info.titles)
+            log.info(
+                "scanned %s in %.1f s: %d %s",
+                short,
+                time.monotonic() - started,
+                count,
+                "playlist" if count == 1 else "playlists",
+            )
             self.disc_ready.emit(info)
 
 
