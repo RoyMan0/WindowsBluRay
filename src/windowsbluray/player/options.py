@@ -68,7 +68,9 @@ def base_options(settings: Settings, safe_video: bool = False) -> dict[str, str]
             "hwdec": "d3d11va" if settings.hardware_decoding else "no",
         }
     options.update(_BASE_FIXED)
-    options["log-file"] = str(paths.app_log())
+    # FIXES C1: mpv writes to its own log file. The app log (app.log)
+    # belongs to Python logging; two writers in one file conflict on Windows.
+    options["log-file"] = str(paths.mpv_log())
     if settings.audio_language:
         options["alang"] = settings.audio_language
     if settings.subtitle_language:

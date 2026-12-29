@@ -230,14 +230,6 @@ def test_passthrough_disables_the_volume_slider(qtbot: QtBot) -> None:
     assert bar._volume_slider.isEnabled() is True
 
 
-def test_anchor_buttons(qtbot: QtBot) -> None:
-    bar = make_bottom_bar(qtbot)
-    assert bar.anchor_button("audio") is bar.audio_button
-    assert bar.anchor_button("subtitles") is bar.subtitle_button
-    assert bar.anchor_button("chapters") is bar.chapters_button
-    assert bar.anchor_button("more") is bar.more_button
-
-
 def test_every_control_uses_no_focus(qtbot: QtBot) -> None:
     """All overlay controls use NoFocus, so keys reach the main window."""
     top = make_top_bar(qtbot)

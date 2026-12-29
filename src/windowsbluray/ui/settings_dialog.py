@@ -348,9 +348,16 @@ class SettingsDialog(QDialog):
             if widget is not None:
                 widget.deleteLater()
         for status in runtime.status(self._settings):
-            row = QLabel(f"{status.name}: {'Found' if status.found else 'Not found'}")
+            if status.found and status.error:
+                # FIXES C6: found, but loading it failed. The row says so,
+                # and the detail shows both the path and the error — the
+                # path alone would make a broken library look fine.
+                row = QLabel(f"{status.name}: Found, but could not be loaded")
+                detail = "\n".join(part for part in (status.path, status.error) if part)
+            else:
+                row = QLabel(f"{status.name}: {'Found' if status.found else 'Not found'}")
+                detail = status.path or status.error
             self._status_layout.addWidget(row)
-            detail = status.path or status.error
             if detail:
                 secondary = QLabel(detail)
                 secondary.setProperty("role", "secondary")

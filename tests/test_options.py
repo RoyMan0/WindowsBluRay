@@ -90,9 +90,11 @@ def test_base_options_key_file_only_when_it_exists(tmp_path: Path) -> None:
 
 
 def test_base_options_log_file_is_set() -> None:
+    # FIXES C1: mpv writes to its own log file; the app log belongs to
+    # Python logging, and two writers in one file conflict on Windows.
     opts = options.base_options(Settings())
     assert opts["log-file"]
-    assert opts["log-file"].endswith("app.log")
+    assert opts["log-file"].endswith("mpv.log")
 
 
 def test_base_options_returns_a_copy_each_call() -> None:

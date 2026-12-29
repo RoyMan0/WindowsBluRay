@@ -342,13 +342,3 @@ class BottomBar(OverlayWindow):
         """Volume has no effect while passthrough is on (section 6.4)."""
         self._volume_slider.setEnabled(not enabled)
         self._volume_slider.setToolTip(VOLUME_PASSTOOLTIP if enabled else "")
-
-    def anchor_button(self, kind: str) -> QToolButton:
-        """The bottom-bar button a popup is anchored to."""
-        anchors = {
-            "audio": self.audio_button,
-            "subtitles": self.subtitle_button,
-            "chapters": self.chapters_button,
-            "more": self.more_button,
-        }
-        return anchors[kind]

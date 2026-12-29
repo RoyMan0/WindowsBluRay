@@ -182,6 +182,26 @@ def test_status_rows_come_from_runtime_status(
     assert "load failed" in labels
 
 
+def test_found_but_failed_to_load_shows_both(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C6: a component that was found but failed to load says so in its
+    row, and the detail shows both its path and its error."""
+    monkeypatch.setattr(
+        runtime,
+        "status",
+        lambda settings: [
+            runtime.ComponentStatus(
+                "AACS library", True, "C:\\libs\\aacs.dll", "could not load the library"
+            ),
+        ],
+    )
+    dialog._refresh_disc_support()
+    labels = [widget.text() for widget in dialog.findChildren(QLabel)]
+    assert "AACS library: Found, but could not be loaded" in labels
+    assert any("C:\\libs\\aacs.dll" in text and "could not load" in text for text in labels)
+
+
 def test_status_rows_refresh_on_show(
     dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch, qtbot: QtBot
 ) -> None:

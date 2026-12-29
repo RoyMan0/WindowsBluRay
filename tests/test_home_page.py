@@ -275,6 +275,40 @@ def test_drive_selected_emits_the_drive(qtbot: QtBot) -> None:
     assert emitted == ["F:\\"]
 
 
+def test_set_drives_selects_the_named_drive(qtbot: QtBot) -> None:
+    """C4: set_drives selects ``selected`` when it is listed, and selects
+    nothing when it is missing or not given — and never emits while it
+    rebuilds, so a re-selection cannot start another scan."""
+    home = make_home(qtbot)
+    emitted: list[str] = []
+    home.drive_selected.connect(emitted.append)
+    home.set_drives(["E:\\", "F:\\"], selected="F:\\")
+    assert home._drive_picker.currentText() == "F:\\"
+    home.set_drives(["E:\\", "F:\\"], selected="D:\\")  # not among them
+    assert home._drive_picker.currentIndex() == -1
+    home.set_drives(["E:\\", "F:\\"])  # nothing asked for: nothing selected
+    assert home._drive_picker.currentIndex() == -1
+    assert emitted == []
+
+
+# --- scan errors (FIXES C5) --------------------------------------------------
+
+
+def test_scan_error_shows_and_clears(qtbot: QtBot) -> None:
+    """C5: the home page shows why a scan failed, and the next scan or a
+    disc on screen clears it."""
+    home = make_home(qtbot)
+    assert home._scan_error.isHidden()
+    home.set_scan_error("The disc could not be read.")
+    assert home._scan_error.text() == "The disc could not be read."
+    assert not home._scan_error.isHidden()
+    home.set_scanning(True)  # a new scan starts: the old error is gone
+    assert home._scan_error.isHidden()
+    home.set_scan_error("again")
+    home.set_disc(make_disc())  # a disc on screen: no error page
+    assert home._scan_error.isHidden()
+
+
 # --- intent signals -------------------------------------------------------
 
 

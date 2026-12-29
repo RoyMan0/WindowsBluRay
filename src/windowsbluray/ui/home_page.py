@@ -96,6 +96,13 @@ class HomePage(QWidget):
         self._empty_message = QLabel(NO_DISC_MESSAGE)
         self._empty_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._empty_message)
+        # FIXES C5: a failed scan shows why, above the Open buttons.
+        self._scan_error = QLabel()
+        self._scan_error.setProperty("role", "error")
+        self._scan_error.setWordWrap(True)
+        self._scan_error.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._scan_error.setVisible(False)
+        layout.addWidget(self._scan_error)
         self._open_row = QHBoxLayout()
         self._open_folder_button = QPushButton("Open folder")
         self._open_folder_button.clicked.connect(self.open_folder_requested)
@@ -167,22 +174,40 @@ class HomePage(QWidget):
         self._info = info
         if info is None:
             self._resume_position = None
+        self._scan_error.setVisible(False)  # FIXES C5: a disc has no error
         self._all_titles_button.setChecked(False)
         self._refresh()
 
     def set_scanning(self, scanning: bool) -> None:
         self._scanning = scanning
+        if scanning:
+            self._scan_error.setVisible(False)  # FIXES C5: a new scan replaces
         self._refresh()
+
+    def set_scan_error(self, message: str) -> None:
+        """FIXES C5: show why a scan failed, above the Open buttons."""
+        self._scan_error.setText(message)
+        self._scan_error.setVisible(bool(message))
 
     def set_resume(self, position: float | None) -> None:
         self._resume_position = position
         self._refresh()
 
-    def set_drives(self, drives: list[str]) -> None:
+    def set_drives(self, drives: list[str], selected: str | None = None) -> None:
+        """Fill the drive picker and select ``selected`` when it is listed.
+
+        FIXES C4: the picker lists the drives that hold a disc, and its
+        selection follows the disc on screen. Signals stay blocked while it
+        is rebuilt, so re-selecting never starts another scan.
+        """
         self._drives = list(drives)
         self._drive_picker.blockSignals(True)
         self._drive_picker.clear()
         self._drive_picker.addItems(self._drives)
+        index = -1
+        if selected is not None and selected in self._drives:
+            index = self._drives.index(selected)
+        self._drive_picker.setCurrentIndex(index)
         self._drive_picker.blockSignals(False)
         self._drive_picker.setVisible(len(self._drives) > 1)
 

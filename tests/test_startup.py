@@ -7,6 +7,7 @@ libmpv is absent, which ``main`` turns into exit code 1 and a dialog.
 
 from __future__ import annotations
 
+import logging
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import pytest
 from pytestqt.qtbot import QtBot
 
 from windowsbluray import __main__ as entry
-from windowsbluray import paths, runtime
+from windowsbluray import paths, runtime, winapi
 from windowsbluray.disc.models import MenuKind, SourceKind
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.settings import Settings
@@ -103,3 +104,50 @@ def test_demo_window_starts_and_closes_cleanly(qtbot: QtBot) -> None:
     window.close()  # closeEvent -> save geometry + shutdown
     app.processEvents()
     assert window._settings.window_geometry  # closeEvent ran and saved it
+
+
+# --- Phase 13, FIXES C1: the app log file ----------------------------------
+
+
+def test_configure_logging_writes_utf8_to_the_app_log() -> None:
+    """C1: Python logging goes to ``paths.app_log()`` in UTF-8."""
+    entry.configure_logging()
+    logging.getLogger("windowsbluray.c1").warning("hello ünicode wörld")
+    text = paths.app_log().read_text(encoding="utf-8")
+    assert "hello ünicode wörld" in text
+
+
+def test_configure_logging_trims_oversized_logs() -> None:
+    """C1: startup deletes a log larger than 5 MB before writing."""
+    oversized = paths.MAX_LOG_BYTES + 1
+    (paths.logs_dir() / "mpv.log").write_bytes(b"x" * oversized)
+    (paths.logs_dir() / "app.log").write_bytes(b"x" * oversized)
+    entry.configure_logging()
+    assert not (paths.logs_dir() / "mpv.log").exists()  # trimmed, mpv never opens it here
+    assert paths.app_log().stat().st_size == 0  # trimmed, then recreated empty
+
+
+def test_configure_logging_twice_does_not_duplicate_lines() -> None:
+    """C1: a second call replaces the handler instead of adding another."""
+    entry.configure_logging()
+    entry.configure_logging()
+    logging.getLogger("windowsbluray.c1.twice").warning("only once")
+    text = paths.app_log().read_text(encoding="utf-8")
+    assert text.count("only once") == 1
+
+
+# --- Phase 13, FIXES C3: no Windows disk-error dialogs ----------------------
+
+
+def test_startup_suppresses_the_disk_dialogs(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch) -> None:
+    """C3: startup silences the Windows disk-error dialogs."""
+    calls: list[bool] = []
+    monkeypatch.setattr(winapi, "suppress_disk_dialogs", lambda: calls.append(True))
+
+    def raise_missing(_args: list[str], _settings: Settings) -> None:
+        raise runtime.RuntimeMissing("libmpv was not found.")
+
+    monkeypatch.setattr(entry, "_create_window", raise_missing)
+    monkeypatch.setattr(entry, "_show_dialog", lambda message: None)
+    assert entry.main([]) == 1
+    assert calls == [True]

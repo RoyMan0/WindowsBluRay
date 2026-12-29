@@ -40,7 +40,7 @@ from windowsbluray import winapi
 from windowsbluray.disc.drives import DriveMonitor
 from windowsbluray.disc.models import DiscInfo, Title
 from windowsbluray.player import options as mpv_options
-from windowsbluray.player.base import Edition, PlayerBase
+from windowsbluray.player.base import Edition, PlayerBase, is_disc_menu
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
@@ -109,7 +109,13 @@ def _titles_from_editions(editions: list) -> tuple[Title, ...]:
     """
     titles: list[Title] = []
     for edition in editions:
-        if not isinstance(edition, Edition) or edition.playlist is None:
+        if not isinstance(edition, Edition):
+            continue
+        # FIXES C7: the Disc Menu is never a title, even when mpv gives it
+        # a playlist and a duration (section 6.5).
+        if is_disc_menu(edition):
+            continue
+        if edition.playlist is None:
             continue
         if edition.duration is None:
             continue
@@ -147,6 +153,9 @@ class MainWindow(QMainWindow):
         self._monitor = monitor if monitor is not None else DriveMonitor(self)
         self._initial_path = initial_path
         self._disc: DiscInfo | None = None
+        # FIXES C4: the drives that hold a disc, fed by the insert/remove
+        # events; the home page's picker lists them.
+        self._drive_discs: list[str] = []
         self._player_attached = False
         self._settings_dialog: SettingsDialog | None = None
         self._subs_applied = False
@@ -246,8 +255,10 @@ class MainWindow(QMainWindow):
         self._player.volume_changed.connect(video.set_volume)
         self._player.muted_changed.connect(video.set_muted)
         self._player.log_line.connect(video.feed_log)
+        self._player.file_loaded.connect(self._on_file_loaded)
         self._player.ended.connect(self._on_ended)
         self._player.failed.connect(video.show_error)
+        self._player.failed.connect(self._on_playback_failed)
 
     # --- lifecycle ---------------------------------------------------------
 
@@ -266,6 +277,9 @@ class MainWindow(QMainWindow):
         self._monitor.stop()
         self._player.stop()
         self._player.shutdown()
+        # FIXES C2: last, so nothing on the way out (a pause change from the
+        # player's stop) can hold the request again after the release.
+        winapi.keep_awake(False)
 
     def _apply_title_bar(self) -> None:
         winapi.style_title_bar(int(self.winId()), theme.BG_RGB)
@@ -311,6 +325,7 @@ class MainWindow(QMainWindow):
         self._home.set_scanning(False)
         self._disc = info
         self._home.set_disc(info)
+        self._refresh_drive_picker()  # FIXES C4: selection matches the disc
         entry = self._resume.get(info.disc_id) if self._settings.resume_enabled else None
         self._home.set_resume(entry.position if entry is not None else None)
 
@@ -322,16 +337,37 @@ class MainWindow(QMainWindow):
         self._home.set_scanning(False)
         self._disc = None
         self._home.set_disc(None)
+        self._refresh_drive_picker()  # FIXES C4: nothing on screen matches
+        self._home.set_scan_error(message)  # FIXES C5: the scan is not silent
+
+    def _refresh_drive_picker(self) -> None:
+        """FIXES C4: the picker lists the drives that hold a disc, and its
+        selection matches the disc on screen. ``E:`` and ``E:\\`` are the
+        same drive, so the roots compare case- and slash-insensitively."""
+        selected = None
+        if self._disc is not None:
+            for drive in self._drive_discs:
+                if _same_root(drive, self._disc.device):
+                    selected = drive
+                    break
+        self._home.set_drives(self._drive_discs, selected=selected)
 
     def _on_disc_inserted(self, drive: str) -> None:
         if self._stack.currentWidget() is self._video:
             return  # FIXES B9: an automatic insert must not interrupt playback
+        # FIXES C4: the drive now holds a disc, so it joins the picker.
+        if not any(_same_root(d, drive) for d in self._drive_discs):
+            self._drive_discs.append(drive)
+        self._refresh_drive_picker()
         self.scan(drive)
 
     def _on_disc_removed(self, drive: str) -> None:
+        # FIXES C4: the drive no longer holds a disc, so it leaves the picker.
+        self._drive_discs = [d for d in self._drive_discs if not _same_root(d, drive)]
         if self._disc is not None and _same_root(self._disc.device, drive):
             self._disc = None
             self._home.set_disc(None)
+        self._refresh_drive_picker()
 
     def _on_drive_selected(self, drive: str) -> None:
         self.scan(drive)
@@ -361,6 +397,7 @@ class MainWindow(QMainWindow):
         self._subs_applied = False  # "subtitles on by default" is once per session
         self._video.set_stats_source(self._player, self._settings)
         self._player.load_disc(info.device, target, start)
+        winapi.keep_awake(True)  # FIXES C2: the PC stays awake while it plays
         self._monitor.set_playing(True)
         self._resume_timer.start()
 
@@ -381,6 +418,7 @@ class MainWindow(QMainWindow):
         self._monitor.set_playing(False)
         self._video.stop_playback()
         self._stack.setCurrentWidget(self._home)
+        winapi.keep_awake(False)  # FIXES C2: leaving playback releases it
         self._refresh_home_resume()
 
     def _refresh_home_resume(self) -> None:
@@ -401,8 +439,19 @@ class MainWindow(QMainWindow):
         resume entry deletes itself."""
         self._go_home()
 
+    def _on_file_loaded(self) -> None:
+        """FIXES C2/C7: FILE_LOADED confirms the movie is playing, so the
+        awake request is held there too (B1 sets the position there)."""
+        if self._stack.currentWidget() is self._video:
+            winapi.keep_awake(True)
+
+    def _on_playback_failed(self, _message: str) -> None:
+        winapi.keep_awake(False)  # FIXES C2: an error releases the request
+
     def _on_paused_changed(self, paused: bool) -> None:
         self._video.set_paused(paused)
+        # FIXES C2: pause lets the PC sleep, resuming holds it again.
+        winapi.keep_awake(not paused)
         if paused:
             self._save_progress()  # progress is saved on pause (section 7.4)
 
@@ -483,7 +532,7 @@ class MainWindow(QMainWindow):
         state = self._player.snapshot()
         self._resume.record(
             self._disc.disc_id,
-            state.get("playlist"),
+            self._player.current_playlist(),  # FIXES C7: the playing edition
             float(state.get("position") or 0.0),
             float(state.get("duration") or 0.0),
             self._disc.name,

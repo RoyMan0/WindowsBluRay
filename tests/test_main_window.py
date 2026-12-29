@@ -996,3 +996,185 @@ def test_dialog_brightness_is_not_saved_on_every_step(
     assert saves == []
     win._settings_dialog.close()  # closing saves the pending change
     assert saves == [1]
+
+
+# --- Phase 13, FIXES C2: the PC stays awake only while the movie plays -----
+
+
+def make_awake_recorder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[bool]:
+    """Record every ``winapi.keep_awake`` call."""
+    calls: list[bool] = []
+    monkeypatch.setattr(winapi, "keep_awake", lambda active: calls.append(active))
+    return calls
+
+
+def test_keep_awake_is_held_while_playing_and_released_on_pause(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: playing holds the awake request; pausing releases it, resuming
+    holds it again."""
+    calls = make_awake_recorder(monkeypatch)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    assert calls == [True]
+    player.set_paused(True)
+    assert calls == [True, False]
+    player.set_paused(False)
+    assert calls == [True, False, True]
+
+
+def test_keep_awake_is_released_on_stop_error_and_end(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: going home (stop), an error and the end of the movie all
+    release the request."""
+    calls = make_awake_recorder(monkeypatch)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win._go_home()
+    assert calls[-1] is False
+    win._on_play()
+    player.fail("This disc is encrypted.")
+    assert calls[-1] is False
+    win._on_play()
+    start_with_position(win, player, position=1000.0)
+    player.end_playback()
+    assert calls[-1] is False
+
+
+def test_keep_awake_is_released_on_close(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: closing the window releases the request."""
+    calls = make_awake_recorder(monkeypatch)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    win.close()
+    assert calls[-1] is False
+
+
+def test_file_loaded_holds_the_pc_awake(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2/C7: FILE_LOADED confirms the movie is playing, so the request is
+    held there too — and only while the video page is showing."""
+    calls = make_awake_recorder(monkeypatch)
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    calls.clear()
+    player.mark_loaded()
+    assert calls == [True]
+    win._go_home()
+    calls.clear()
+    player.mark_loaded()  # a stale load event after leaving playback: nothing
+    assert calls == []
+
+
+# --- Phase 13, FIXES C4: the drive picker ----------------------------------
+
+
+def test_drive_picker_tracks_drives_that_hold_a_disc(qtbot: QtBot, tmp_path: Path) -> None:
+    """C4: a drive joins the picker when its disc is inserted, and the
+    picker appears once more than one drive holds a disc."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_inserted.emit("E:\\")
+    assert win._home._drive_picker.count() == 1
+    assert win._home._drive_picker.isHidden()  # one drive: no picker
+    mon.disc_inserted.emit("F:\\")
+    assert win._home._drive_picker.count() == 2
+    assert not win._home._drive_picker.isHidden()
+    assert mon.scan_requests == ["E:\\", "F:\\"]  # both drives still scan
+
+
+def test_drive_picker_selection_matches_the_disc_on_screen(qtbot: QtBot, tmp_path: Path) -> None:
+    """C4: the picker selects the drive the disc on screen came from, even
+    though the scanner writes ``E:`` and the monitor writes ``E:\\``. The
+    re-selection must not start another scan."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_inserted.emit("E:\\")
+    mon.disc_inserted.emit("F:\\")
+    mon.disc_ready.emit(make_disc(device="E:"))  # the scanner's format
+    picker = win._home._drive_picker
+    assert picker.currentText() == "E:\\"
+    assert mon.scan_requests == ["E:\\", "F:\\"]
+
+
+def test_drive_picker_drops_an_ejected_drive(qtbot: QtBot, tmp_path: Path) -> None:
+    """C4: ejecting takes the drive out of the picker; ejecting the drive
+    the disc came from also clears the disc and the selection."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_inserted.emit("E:\\")
+    mon.disc_inserted.emit("F:\\")
+    mon.disc_ready.emit(make_disc(device="E:"))
+    mon.disc_removed.emit("F:\\")
+    picker = win._home._drive_picker
+    assert picker.count() == 1
+    assert picker.isHidden()  # one drive left: no picker
+    assert win._disc is not None  # the disc on screen stays
+    mon.disc_removed.emit("E:\\")
+    assert win._disc is None
+    assert picker.count() == 0
+
+
+def test_a_disc_from_nowhere_selects_no_drive(qtbot: QtBot, tmp_path: Path) -> None:
+    """C4: a disc that did not come from a drive leaves nothing selected."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    mon.disc_inserted.emit("E:\\")
+    mon.disc_inserted.emit("F:\\")
+    mon.disc_ready.emit(make_disc())  # the default device is "/disc"
+    picker = win._home._drive_picker
+    assert picker.currentIndex() == -1
+    assert not picker.isHidden()  # two drives still hold discs
+
+
+# --- Phase 13, FIXES C5: failed scans are not silent ------------------------
+
+
+def test_scan_failure_shows_its_message(qtbot: QtBot, tmp_path: Path) -> None:
+    """C5: a failed scan shows why on the home page, above the Open
+    buttons, and the next disc clears it."""
+    win, _, mon = make_window(qtbot, tmp_path)
+    win.scan("/disc")
+    mon.scan_failed.emit("The disc could not be read.")
+    assert win._home._scan_error.text() == "The disc could not be read."
+    assert not win._home._scan_error.isHidden()
+    assert win._disc is None
+    assert win._home._empty_message.text() == "Insert a Blu-ray disc"
+    mon.disc_ready.emit(make_disc())  # the next disc clears the error
+    assert win._home._scan_error.isHidden()
+
+
+# --- Phase 13, FIXES C7: planned features get real callers -------------------
+
+
+def test_titles_from_editions_skip_the_disc_menu() -> None:
+    """C7: the Disc Menu is never a title, even when mpv gives that
+    edition a playlist and a duration."""
+    editions = [
+        Edition(index=0, label="Disc Menu", name="Disc Menu", playlist=9, duration=60.0),
+        Edition(index=1, label="t", name="t", playlist=7, duration=60.0),
+    ]
+    titles = main_window._titles_from_editions(editions)
+    assert [title.playlist for title in titles] == [7]
+
+
+def test_resume_saves_the_current_playlist(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C7: the saved playlist is what the player reports as the current
+    one — ``current_playlist()`` — not a field copied earlier."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc())
+    win._on_play()
+    start_with_position(win, player)  # the state carries playlist 800
+    monkeypatch.setattr(player, "current_playlist", lambda: 42)
+    win._go_home()
+    entry = win._resume.get("abc123")
+    assert entry is not None
+    assert entry.playlist == 42

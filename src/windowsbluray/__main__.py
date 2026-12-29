@@ -16,7 +16,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
-from windowsbluray import APP_NAME, __version__, runtime
+from windowsbluray import APP_NAME, __version__, paths, runtime, winapi
 from windowsbluray.player import options as mpv_options
 from windowsbluray.settings import Settings
 from windowsbluray.settings import load as load_settings
@@ -28,6 +28,35 @@ if TYPE_CHECKING:
     from windowsbluray.ui.main_window import MainWindow
 
 log = logging.getLogger(__name__)
+
+# The one file handler configure_logging installed, so a second startup
+# replaces it instead of writing every line twice.
+_log_handler: logging.FileHandler | None = None
+
+
+def configure_logging() -> None:
+    """Log to the app log file (FIXES C1).
+
+    ``paths.trim_logs()`` deletes an oversized log first, then the root
+    logger writes UTF-8 to ``paths.app_log()``. mpv writes to its own
+    ``paths.mpv_log()``; two writers in one file conflict on Windows. A log
+    that cannot be opened is recorded and skipped — it must never stop the
+    app from starting.
+    """
+    global _log_handler
+    paths.trim_logs()
+    try:
+        handler = logging.FileHandler(paths.app_log(), encoding="utf-8")
+    except OSError:
+        log.warning("the app log could not be opened", exc_info=True)
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    if _log_handler is not None:
+        root.removeHandler(_log_handler)
+        _log_handler.close()
+    root.addHandler(handler)
+    _log_handler = handler
 
 
 def run_self_test(settings: Settings, report_path: Path) -> int:
@@ -212,6 +241,8 @@ def _show_dialog(message: str) -> None:
 
 def run_ui(args: list[str], settings: Settings) -> int:
     """Start the interface and run the event loop. Returns the exit code."""
+    configure_logging()  # FIXES C1: errors are logged, they never vanish
+    winapi.suppress_disk_dialogs()  # FIXES C3: no Windows disk-error dialogs
 
     def hook(
         exc_type: type[BaseException],

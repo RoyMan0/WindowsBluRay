@@ -63,7 +63,6 @@ class PlayerBase(QObject):
     tracks_changed = Signal(list)
     chapters_changed = Signal(list)
     editions_changed = Signal(list)
-    edition_changed = Signal(int)
     menu_active_changed = Signal(bool)
     video_info_changed = Signal(dict)
     buffering_changed = Signal(bool)

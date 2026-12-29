@@ -23,7 +23,7 @@ from windowsbluray.settings import Settings
 def hermetic_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the mpv log file inside the temp folder for every test.
 
-    ``MpvPlayer`` builds its options with ``paths.app_log()``, which creates
+    ``MpvPlayer`` builds its options with ``paths.mpv_log()``, which creates
     the real per-user data folder unless the override is set.
     """
     monkeypatch.setenv(paths.DATA_DIR_ENV, str(tmp_path / "data"))
@@ -409,10 +409,7 @@ def test_editions_and_current_playlist(player: MpvPlayer) -> None:
     player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
     assert len(changed) == 1
     assert changed[0][0].playlist == 800
-    editions_seen: list[int] = []
-    player.edition_changed.connect(editions_seen.append)
-    player._m.change("current-edition", 0)
-    assert editions_seen == [0]
+    player._m.change("current-edition", 0)  # the edition picks the playlist
     assert player.current_playlist() == 800
 
 

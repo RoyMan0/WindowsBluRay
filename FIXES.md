@@ -35,13 +35,13 @@ A review of the finished build found these problems. The existing tests pass bec
 
 ## Part C: plan features that were never connected
 
-- [ ] **C1. No log file.** Python logging is never configured, so errors disappear in the packaged app. At startup, call `paths.trim_logs()`, then log to `paths.app_log()` in UTF-8. mpv must write to `paths.mpv_log()`; two writers in one file conflict on Windows.
-- [ ] **C2. `winapi.keep_awake` is never called.** Hold it while playing and not paused. Release it on pause, stop, error, end and close.
-- [ ] **C3. `winapi.suppress_disk_dialogs` is never called.** Call it at startup.
-- [ ] **C4. The drive picker never appears.** Nothing calls `HomePage.set_drives`. Track the drives that contain a disc and show the picker when there is more than one. Its selection must match the disc on screen.
-- [ ] **C5. Failed scans are silent.** `_on_scan_failed` only logs. Show the message on the home page above the Open buttons.
-- [ ] **C6. Load errors are hidden in Disc support.** The dialog shows `path or error`, so a library that was found but failed to load looks fine. Show both, and say "Found, but could not be loaded".
-- [ ] **C7. Check for more of these.** List every function and signal in `src/` that is used only by tests or never. Connect it or delete it.
+- [x] **C1. No log file.** Python logging is never configured, so errors disappear in the packaged app. At startup, call `paths.trim_logs()`, then log to `paths.app_log()` in UTF-8. mpv must write to `paths.mpv_log()`; two writers in one file conflict on Windows.
+- [x] **C2. `winapi.keep_awake` is never called.** Hold it while playing and not paused. Release it on pause, stop, error, end and close.
+- [x] **C3. `winapi.suppress_disk_dialogs` is never called.** Call it at startup.
+- [x] **C4. The drive picker never appears.** Nothing calls `HomePage.set_drives`. Track the drives that contain a disc and show the picker when there is more than one. Its selection must match the disc on screen.
+- [x] **C5. Failed scans are silent.** `_on_scan_failed` only logs. Show the message on the home page above the Open buttons.
+- [x] **C6. Load errors are hidden in Disc support.** The dialog shows `path or error`, so a library that was found but failed to load looks fine. Show both, and say "Found, but could not be loaded".
+- [x] **C7. Check for more of these.** List every function and signal in `src/` that is used only by tests or never. Connect it or delete it.
 
 ## Part D: Windows and packaging
 

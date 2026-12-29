@@ -257,9 +257,8 @@ class MpvPlayer(PlayerBase):
         elif name == "current-edition":
             edition = _as_int(value)
             if edition is not None:
-                self._state["edition"] = edition
                 # FIXES B2: no cached playlist here; it is computed when read.
-                self.edition_changed.emit(edition)
+                self._state["edition"] = edition
         elif name == "disc-menu-active":
             if value is not None:
                 active = bool(value)

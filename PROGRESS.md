@@ -18,7 +18,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 10, fixes A
 - [x] Phase 11, fixes B1 to B6
 - [x] Phase 12, fixes B7 to B11
-- [ ] Phase 13, fixes C
+- [x] Phase 13, fixes C
 - [ ] Phase 14, fixes D
 - [ ] Phase 15, fixes E
 - [ ] Phase 16, fixes final check
@@ -434,6 +434,60 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   now about 621 lines and `mpv_player.py` about 567, past the 350 guideline
   for the reasons already recorded in Phases 3, 5 and 6.
 
+- Phase 13 plan, decided up front: `FIXES.md` Part C items C1 to C7 only.
+  Same workflow as Phases 10 to 12: a failing test first, then the fix, then
+  the box in `FIXES.md` is ticked. C1 adds `configure_logging()` in
+  `__main__.py` (trim, then a UTF-8 `FileHandler` on `paths.app_log()`,
+  idempotent) called at the top of `run_ui`, and points mpv's `log-file` at
+  `paths.mpv_log()` instead of `paths.app_log()` — the options test that
+  asserted `app.log` encoded the old, conflicting setup and is corrected.
+  C2 holds `winapi.keep_awake` from `_play` and on every `FILE_LOADED`, and
+  releases it on pause, on going home (stop, end, backspace), on `failed`
+  and on `shutdown`. C3 calls `winapi.suppress_disk_dialogs()` at the top
+  of `run_ui`. C4 gives `MainWindow` a `_drive_discs` list fed by the
+  insert/remove events, feeds `HomePage.set_drives(drives, selected=...)`,
+  and re-selects the entry matching the disc on screen (drive roots compare
+  case- and backslash-insensitively, because the scanner normalises `E:\` to
+  `E:`); with no disc from a drive nothing is selected. C5 adds a
+  `role="error"` label above the Open buttons on the home page's empty
+  page, set by `_on_scan_failed` and cleared by the next scan or disc. C6
+  shows "Found, but could not be loaded" plus both the path and the error
+  for a component that was found but failed to load. C7 is the audit:
+  `edition_changed` and `BottomBar.anchor_button` are deleted (no consumer
+  can exist), `file_loaded`, `current_playlist()` and `is_disc_menu()` get
+  real callers, and the test-surface accessors (`brightness_slider`,
+  `MessageOverlay.title`, `StatsPanel.text`, the FakePlayer helpers, the
+  BitReader contract) are kept deliberately as the test suite's API.
+- Phase 13 decisions: C1 puts `configure_logging()` at the top of `run_ui`,
+  before anything else can fail, and a second call replaces the previous
+  handler instead of adding one; the options test that asserted `log-file`
+  ended in `app.log` encoded the two-writer conflict and is corrected to
+  `mpv.log`. C2 releases the awake request last in `shutdown()`, after the
+  player stops, because the player's `stop` fires `paused_changed` and would
+  otherwise re-hold the request after the release. C4 keeps the B9 early
+  return in `_on_disc_inserted`, and in practice `DriveWorker` stops polling
+  during playback anyway, so insert/remove events only arrive after it
+  ends; the picker's selection compares drive roots case- and
+  slash-insensitively (`_same_root`), because the scanner reports `E:` and
+  the monitor `E:\`. C5's label is cleared by `set_scanning(True)` and by
+  `set_disc`, and set last in `_on_scan_failed`, which also refreshes the
+  picker. C7 confirmed `BottomBar.anchor_button` had no caller — `VideoPage`
+  passes each popup's anchor button directly — so it and its dedicated test
+  were removed; `edition_changed` was emitted once and connected nowhere,
+  and was removed with the test lines that watched it. `file_loaded` now
+  holds the awake request (C2), `_save_progress` reads `current_playlist()`
+  (the same value `snapshot()["playlist"]` carries, by construction in both
+  players), and `_titles_from_editions` skips `is_disc_menu` editions
+  explicitly, so a Disc Menu with a playlist and a duration can never become
+  a title row. `BitReader.remaining` and `u64` have no parser caller yet
+  but stay: the reader's documented job is to be the complete,
+  bounds-tested guard API the parsers rely on, and `tests/test_bits.py`
+  tests that contract directly. `tools/screenshots.py` still calls
+  `set_drives` without a selection, which now selects nothing — consistent
+  with its demo disc not coming from a drive. `main_window.py` is now about
+  674 lines, past the 350 guideline for the reasons already recorded in
+  Phases 3, 5 and 6.
+
 ## Done
 
 All ten phases are complete and `.venv/bin/python tools/check.py` passes:
@@ -523,6 +577,33 @@ panel reuses the same helpers. The real mpv behaviour behind B7, B8 and B11
 title, the exact `codec-profile` strings) still needs a Windows check;
 everything here runs against stubs.
 
+Phase 13, fixes C, is complete: `.venv/bin/python tools/check.py` passes
+with 707 tests. Every item got a failing test first: C1 Python logging now
+writes UTF-8 to `paths.app_log()` after `paths.trim_logs()`, configured at
+the top of `run_ui` and idempotent, and mpv writes to its own
+`paths.mpv_log()`, so the two writers no longer share one file, which
+conflicts on Windows; C2 `winapi.keep_awake` is held from play and from
+every `FILE_LOADED`, and released on pause, stop, end, error and close, so
+the PC sleeps again when no movie is playing; C3
+`winapi.suppress_disk_dialogs()` runs at startup, silencing the Windows
+disk-error dialogs; C4 the home page's drive picker finally appears —
+`MainWindow` tracks the drives that hold a disc from the insert/remove
+events, shows the picker when more than one does, and its selection matches
+the disc on screen even though the scanner and the monitor spell the drive
+differently (`E:` versus `E:\`); C5 a failed scan shows its message on the
+home page above the Open buttons instead of vanishing into the log; C6 the
+Disc support rows say "Found, but could not be loaded" and show both the
+path and the error for a library that was found but failed to load; C7
+audited every function and signal used only by tests or never:
+`edition_changed` and `BottomBar.anchor_button` were deleted, `file_loaded`,
+`current_playlist()` and `is_disc_menu()` got real callers, and the
+deliberate test-surface accessors (the popup's `brightness_slider`,
+`MessageOverlay.title`, `StatsPanel.text`, the FakePlayer helpers, the
+BitReader contract) were kept and are recorded as such. The Windows side of
+C1 to C3 (the two log files side by side, the awake request, the silenced
+dialogs) still needs a Windows check; everything here runs against stubs
+and the no-op winapi.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -561,6 +642,10 @@ everything here runs against stubs.
   of the codes, so `en`/`eng` match but rare forms like `de` versus `ger`
   do not; a disc whose German track is labelled `ger` while the setting is
   `de` falls back to the first subtitle track.
+- Phase 13 C4: the drive picker only updates while the drive monitor polls,
+  and the monitor pauses polling during playback (section 5.5), so a disc
+  inserted during playback joins the picker only after playback ends. That
+  is the monitor's existing behaviour, not something Phase 13 changed.
 
 ## Needs Windows check
 
@@ -590,6 +675,13 @@ everything here runs against stubs.
   strings contain `DTS-HD MA`/`DTS-HD HRA` (B11's labels), and that the
   battery state read at startup matches the preset the ten-second power check
   would pick (B7).
+- The Phase 13 items on real Windows: that `paths.trim_logs()` and the two
+  log files (`app.log` for Python logging, `mpv.log` for mpv) coexist
+  without a sharing violation, that `winapi.keep_awake`
+  (`SetThreadExecutionState`) really keeps the PC awake during playback and
+  releases it on pause, stop, end, error and close, and that
+  `winapi.suppress_disk_dialogs()` (`SetErrorMode`) silences the
+  disk-error dialogs. On the Linux dev machine winapi is a no-op.
 - The section 6.2/6.3 video options on real hardware: `gpu-next`/`d3d11`/
   `d3d11va`, the `gpu`/`no` `safe_video` fallback, `ewa_lanczossharp` versus
   `bilinear`, and the HDR subtitle peaks (`image-subs-hdr-peak`, `sub-hdr-peak`).
