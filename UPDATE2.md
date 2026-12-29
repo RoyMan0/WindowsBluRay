@@ -94,7 +94,7 @@ A disc took about a minute to start, with nothing on screen to explain it. Where
 
 A build must fail when Java menus cannot start. `--self-test` can prove this without a real disc: a tiny folder is enough to make libbluray start Java. The bytes below were tried with libbluray 1.5.2 and Java 17.
 
-- [ ] **E1. The tiny disc.** Add this to a new file `src/windowsbluray/disc/tiny_disc.py`, formatted to project style. A test checks that `open_source` reads it as `MenuKind.BDJ` with one title of 600 seconds.
+- [x] **E1. The tiny disc.** Add this to a new file `src/windowsbluray/disc/tiny_disc.py`, formatted to project style. A test checks that `open_source` reads it as `MenuKind.BDJ` with one title of 600 seconds.
 
   ```python
   def _bdj_object(name: bytes) -> bytes:
@@ -131,14 +131,14 @@ A build must fail when Java menus cannot start. `--self-test` can prove this wit
 
   # Write _index() to BDMV/index.bdmv and _playlist() to BDMV/PLAYLIST/00000.mpls.
   ```
-- [ ] **E2. The self-test step "start Java for disc menus".** It runs after the WAV step and before shutdown.
+- [x] **E2. The self-test step "start Java for disc menus".** It runs after the WAV step and before shutdown.
   - If the app is frozen, missing Java files are a failure. When running from source without them, write `SKIP  start Java for disc menus: ...` and do not fail.
   - Use a second `mpv.MPV` with the same options as the first, `loglevel="trace"`, and a log handler that only appends to a list. libbluray's Java messages appear at `trace` and at no lower level.
   - Create the tiny disc in a temporary folder, set `bluray-device` to it, and load `bd://menu`.
   - Success: within 30 seconds, one log line contains `getBdjoN(00000.bdjo)`. Java code sends this line, so it proves that Java runs and can talk to the player. The errors after it are expected, because the tiny disc contains no program.
   - Failure: the time runs out. The report must show the last 15 log lines that contain `bdj`, `BD-J`, `Java` or `jvm`, without folder names.
   - Shut down the second player before the first, and delete the folder at the end even after a failure.
-- [ ] **E3. Documents.** Update `README.md`: Java menus work without installing anything; the download is about 45 MB larger; programs on a disc run on the PC, as in any Blu-ray player, and some discs may try to use the internet. Update `docs/WINDOWS_TESTING.md`: a Java menu by keyboard and mouse; starting the movie from it; audio and subtitles chosen in it; the pop-up menu during the movie (P); back to the menu; a second Java disc without restarting; closing the app while a Java menu is open; a movie with a descriptive track starts with the main track.
+- [x] **E3. Documents.** Update `README.md`: Java menus work without installing anything; the download is about 45 MB larger; programs on a disc run on the PC, as in any Blu-ray player, and some discs may try to use the internet. Update `docs/WINDOWS_TESTING.md`: a Java menu by keyboard and mouse; starting the movie from it; audio and subtitles chosen in it; the pop-up menu during the movie (P); back to the menu; a second Java disc without restarting; closing the app while a Java menu is open; a movie with a descriptive track starts with the main track.
 
 ## Finish (phase 22)
 

@@ -1,15 +1,17 @@
 """Command-line entry point.
 
 PLAN.md section 9. ``--self-test`` proves that every mpv option name is valid
-against the real libmpv. Ordinary startup builds the interface (the home
-screen); ``--demo`` uses FakePlayer and an invented disc, so it works on Linux
-with no libmpv. Qt and ``import mpv`` stay inside functions so this module
-imports cleanly where libmpv is missing.
+against the real libmpv, and — since UPDATE2 E2 — that the Java for disc
+menus starts. Ordinary startup builds the interface (the home screen);
+``--demo`` uses FakePlayer and an invented disc, so it works on Linux with no
+libmpv. Qt and ``import mpv`` stay inside functions so this module imports
+cleanly where libmpv is missing.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -36,6 +38,52 @@ _log_handler: logging.FileHandler | None = None
 # FIXES D4: how long the self-test's playback step waits for the end-file
 # event. The real run waits up to ten seconds; the tests shrink it.
 SELF_TEST_PLAYBACK_TIMEOUT_S = 10.0
+
+# UPDATE2 E2: the Java probe. A build must fail when the disc menus cannot
+# start Java, and the tiny disc (disc/tiny_disc.py) proves it without a real
+# disc: libbluray's Java code logs ``getBdjoN(00000.bdjo)`` when it starts.
+# The tests shrink the wait.
+SELF_TEST_JAVA_TIMEOUT_S = 30.0
+_JAVA_MARKER = "getBdjoN(00000.bdjo)"
+_JAVA_KEYWORDS = ("bdj", "bd-j", "java", "jvm")
+_JAVA_DETAIL_LINES = 15
+_PATH_IN_TEXT = re.compile(r"\S*[\\/]\S*")
+
+
+class StepSkip(Exception):
+    """A step that cannot run in this environment: reported SKIP, never FAIL.
+
+    UPDATE2 E2: running from source without the bundled Java files skips the
+    Java step instead of failing the build.
+    """
+
+
+class StepFailure(Exception):
+    """A failed step that carries extra lines for the report (UPDATE2 E2).
+
+    The Java step reports the last Java-related log lines this way when the
+    probe times out; ``run_self_test`` prints them under the FAIL line.
+    """
+
+    def __init__(self, message: str, details: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.details = details or []
+
+
+def _redact_paths(line: str) -> str:
+    """Remove anything that looks like a folder path from a log line.
+
+    UPDATE2 E2: the failure report must not carry the machine's folder names
+    — the temporary disc folder, a user name inside a path — so every token
+    that holds a separator becomes ``[path]``.
+    """
+    return _PATH_IN_TEXT.sub("[path]", line)
+
+
+def _java_log_tail(lines: list[str], limit: int = _JAVA_DETAIL_LINES) -> list[str]:
+    """The last ``limit`` log lines that mention Java, without folder names."""
+    matched = [line for line in lines if any(key in line.lower() for key in _JAVA_KEYWORDS)]
+    return [_redact_paths(line) for line in matched[-limit:]]
 
 
 def _request_end_file(m: Any) -> None:
@@ -98,6 +146,12 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
         try:
             fn()
             lines.append(f"OK    {name}")
+        except StepSkip as exc:  # cannot run here: not a failure (UPDATE2 E2)
+            lines.append(f"SKIP  {name}: {exc}")
+        except StepFailure as exc:  # a failure that carries its own report lines
+            all_ok = False
+            lines.append(f"FAIL  {name}: {exc}")
+            lines.extend(exc.details)
         except Exception as exc:  # the self-test reports, it never crashes
             all_ok = False
             lines.append(f"FAIL  {name}: {type(exc).__name__}: {exc}")
@@ -171,6 +225,63 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
     def shutdown() -> None:
         holder["m"].terminate()
 
+    def start_java() -> None:
+        """UPDATE2 E2: prove that libbluray can start Java for disc menus.
+
+        A second player loads ``bd://menu`` from a tiny disc written to a
+        temporary folder. libbluray's Java code logs ``getBdjoN(00000.bdjo)``
+        when it starts, which proves Java runs and can talk to the player;
+        the errors after that line are expected, because the tiny disc holds
+        no program. The second player ends before the first player's
+        shutdown step, and the folder is deleted even after a failure.
+        """
+        if not runtime.java_files_found():
+            if getattr(sys, "frozen", False):
+                raise RuntimeError("the bundled Java files are missing from the build")
+            raise StepSkip("the bundled Java files are missing when running from source")
+
+        import shutil
+        import tempfile
+        import time
+
+        import mpv as mpv_module
+
+        from windowsbluray.disc import tiny_disc
+
+        log_lines: list[str] = []
+
+        def on_log(_level: str, _prefix: str, text: str) -> None:
+            # Runs on python-mpv's log thread; only append to the list
+            # (PLAN.md section 3, fact 14).
+            log_lines.append(text)
+
+        root = Path(tempfile.mkdtemp(prefix="windowsbluray-java-"))
+        second: Any = None
+        try:
+            tiny_disc.write(root)
+            options = mpv_options.base_options(settings)
+            options["vo"] = "null"  # the probe opens no window, like the first player
+            options["ao"] = "null"
+            options.update(mpv_options.quality_options("quality"))
+            second = mpv_module.MPV(log_handler=on_log, loglevel="trace", **options)
+            second._set_property("bluray-device", str(root))
+            second.loadfile("bd://menu")
+            deadline = time.monotonic() + SELF_TEST_JAVA_TIMEOUT_S
+            while True:
+                if any(_JAVA_MARKER in line for line in log_lines):
+                    return
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.1)
+            raise StepFailure(
+                f"Java did not start within {SELF_TEST_JAVA_TIMEOUT_S:g} s",
+                _java_log_tail(log_lines),
+            )
+        finally:
+            if second is not None:
+                second.terminate()
+            shutil.rmtree(root, ignore_errors=True)
+
     record("runtime.prepare", lambda: runtime.prepare(settings))
     record("create MPV with the section 6.2 and 6.3 options", create_mpv)
     for preset in ("quality", "performance"):
@@ -191,6 +302,7 @@ def run_self_test(settings: Settings, report_path: Path) -> int:
     )
     record("read mpv-version", read_version)
     record("play a one-second WAV", play_wav)
+    record("start Java for disc menus", start_java)  # UPDATE2 E2
     record("shut down", shutdown)
 
     report_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

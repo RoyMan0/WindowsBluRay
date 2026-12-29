@@ -9,12 +9,18 @@ import cleanly with no libmpv present.
 FIXES D4: the playback step waits for an END_FILE event, so the stub's
 ``auto_end_file`` knob makes ``loadfile`` fire one; a test that leaves it unset
 exercises the "no event arrived" failure.
+
+UPDATE2 E2: the "start Java for disc menus" step runs after the WAV step; the
+stub's ``auto_log`` knob fires trace log lines on ``loadfile``. The tests pin
+the SKIP when running from source without the bundled files, the FAIL of a
+frozen build that misses them, and the redacted log tail of a timeout.
 """
 
 from __future__ import annotations
 
 import ast
 import os
+import sys
 from pathlib import Path
 
 import mpv_stub
@@ -46,8 +52,11 @@ def test_self_test_writes_an_ok_line_per_step_and_returns_zero(
     report = tmp_path / "report.txt"
     assert entry.main(["--self-test", str(report)]) == 0
     lines = report.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 13
-    assert all(line.startswith("OK") for line in lines)
+    # UPDATE2 E2 added the Java step; from source without the bundled files
+    # it reports SKIP instead of failing the run.
+    assert len(lines) == 14
+    assert sum(line.startswith("OK") for line in lines) == 13
+    assert any(line.startswith("SKIP  start Java for disc menus") for line in lines)
 
 
 def test_self_test_reports_a_failure_and_returns_one(
@@ -61,7 +70,7 @@ def test_self_test_reports_a_failure_and_returns_one(
     report = tmp_path / "report.txt"
     assert entry.main(["--self-test", str(report)]) == 1
     lines = report.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 13
+    assert len(lines) == 14
     assert any(line.startswith("FAIL") for line in lines)
     assert sum(line.startswith("OK") for line in lines) == 12
 
@@ -121,6 +130,153 @@ def test_self_test_playback_deletes_the_wav(
 
 def test_self_test_without_a_value_returns_two() -> None:
     assert entry.main(["--self-test"]) == 2
+
+
+# --- Phase 21, UPDATE2 E2: the "start Java for disc menus" step -------------
+
+
+def _empty_app_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An app folder without the bundled Java files."""
+    base = tmp_path / "app"
+    base.mkdir()
+    monkeypatch.setattr(paths, "app_dir", lambda: base)
+
+
+def _java_tree_app_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An app folder with a complete, invented ``java/`` and ``bdj/`` pair."""
+    base = tmp_path / "app"
+    (base / "java" / "bin" / "server").mkdir(parents=True)
+    (base / "java" / "bin" / "server" / "jvm.dll").write_bytes(b"")
+    (base / "bdj").mkdir()
+    (base / "bdj" / "libbluray-j2se-1.5.2.jar").write_bytes(b"")
+    (base / "bdj" / "libbluray-awt-j2se-1.5.2.jar").write_bytes(b"")
+    monkeypatch.setattr(paths, "app_dir", lambda: base)
+
+
+def test_java_step_skips_when_running_from_source_without_java(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2: from source without the bundled files the step is SKIP, never FAIL."""
+    _empty_app_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    install_playing_stub(monkeypatch)
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 0
+    lines = report.read_text(encoding="utf-8").splitlines()
+    skips = [line for line in lines if line.startswith("SKIP")]
+    assert len(skips) == 1
+    assert "start Java for disc menus" in skips[0]
+
+
+def test_java_step_skips_before_importing_mpv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2: the skip check runs before ``import mpv``, so a machine without
+    libmpv still reports SKIP for the Java step instead of failing it."""
+    _empty_app_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    monkeypatch.setitem(sys.modules, "mpv", None)  # every import of mpv fails here
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 1  # the other steps fail
+    lines = report.read_text(encoding="utf-8").splitlines()
+    assert any(line.startswith("SKIP  start Java for disc menus") for line in lines)
+    assert not any(line.startswith("FAIL") and "Java" in line for line in lines)
+
+
+def test_java_step_fails_when_a_frozen_build_misses_java(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2: a frozen build without the files must fail the run."""
+    _empty_app_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    install_playing_stub(monkeypatch)
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 1
+    lines = report.read_text(encoding="utf-8").splitlines()
+    failures = [line for line in lines if line.startswith("FAIL") and "Java" in line]
+    assert len(failures) == 1
+    assert "missing" in failures[0]
+
+
+def test_java_step_passes_when_java_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E2: the trace log's ``getBdjoN(00000.bdjo)`` line proves Java runs.
+
+    The second player carries the same options as the first, logs at trace
+    level, loads the tiny disc as ``bd://menu`` and is terminated before the
+    first player's shutdown step; the tiny disc folder is deleted.
+    """
+    _java_tree_app_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    module = install_playing_stub(monkeypatch)
+    module.MPV.auto_log = [("info", "bdj", "getBdjoN(00000.bdjo) found the title")]
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 0
+    lines = report.read_text(encoding="utf-8").splitlines()
+    assert "OK    start Java for disc menus" in lines
+    assert lines.index("OK    start Java for disc menus") < lines.index("OK    shut down")
+    first, second = module.created
+    assert second.loglevel == "trace"
+    assert second.creation_options == first.creation_options
+    assert second.loaded == [("bd://menu", "replace", None, {})]
+    assert not Path(second.properties["bluray-device"]).exists()
+    assert first.terminate_calls == 1
+    assert second.terminate_calls == 1
+
+
+def test_java_step_fails_with_a_redacted_log_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E2: a timeout fails the step and shows the last Java log lines,
+    with every folder name removed."""
+    _java_tree_app_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr(runtime, "prepare", lambda settings: None)
+    module = install_playing_stub(monkeypatch)
+    module.MPV.auto_log = [
+        ("info", "bdj", "bdj_open: opening the disc"),
+        ("warn", "bdj", "bdj: could not read C:\\secret\\folder\\index.bdmv"),
+        ("info", "core", "playing a file"),
+        ("error", "jvm", "java machine could not start"),
+    ]
+    monkeypatch.setattr(entry, "SELF_TEST_JAVA_TIMEOUT_S", 0.05)
+    report = tmp_path / "report.txt"
+    assert entry.main(["--self-test", str(report)]) == 1
+    lines = report.read_text(encoding="utf-8").splitlines()
+    failures = [line for line in lines if line.startswith("FAIL") and "Java" in line]
+    assert len(failures) == 1
+    assert "did not start" in failures[0]
+    # The matching detail lines follow the FAIL line; the non-matching one
+    # is left out and no folder name survives.
+    tail = lines[lines.index(failures[0]) + 1 : lines.index(failures[0]) + 4]
+    assert tail == [
+        "bdj_open: opening the disc",
+        "bdj: could not read [path]",
+        "java machine could not start",
+    ]
+    assert "C:\\secret" not in report.read_text(encoding="utf-8")
+    # The tiny disc folder is deleted even after the failure.
+    second = module.created[1]
+    assert not Path(second.properties["bluray-device"]).exists()
+
+
+def test_java_log_tail_keeps_the_last_fifteen_matching_lines() -> None:
+    """E2: the report shows at most the last 15 Java log lines."""
+    lines = [f"bdj line {i}" for i in range(20)]
+    assert entry._java_log_tail(lines) == [f"bdj line {i}" for i in range(5, 20)]
+
+
+def test_java_log_tail_filters_by_keyword_and_redacts_paths() -> None:
+    lines = [
+        "bdj: read C:\\temp\\x\\index.bdmv",
+        "playing a file",
+        "JVM started",
+    ]
+    assert entry._java_log_tail(lines) == ["bdj: read [path]", "JVM started"]
+
+
+def test_redact_paths_replaces_path_like_tokens() -> None:
+    assert entry._redact_paths("open /mnt/disc/BDMV/index.bdmv") == "open [path]"
+    assert entry._redact_paths("no paths here") == "no paths here"
 
 
 def test_self_test_report_parsing() -> None:

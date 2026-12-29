@@ -158,6 +158,14 @@ def test_java_ready_is_false_until_prepare_runs(
     assert runtime.java_ready() is False
 
 
+def test_java_files_found_reflects_the_pair(app_dir: Path) -> None:
+    """UPDATE2 E2: the self-test needs "the files are here" told apart
+    from "Java is usable", without running prepare."""
+    assert runtime.java_files_found() is False
+    make_java_tree(app_dir)
+    assert runtime.java_files_found() is True
+
+
 def test_non_ascii_path_uses_the_short_form(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

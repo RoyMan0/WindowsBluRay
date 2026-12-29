@@ -265,3 +265,33 @@ def test_windows_testing_covers_every_plan_scenario() -> None:
     assert "125" in text and "150" in text  # the three scalings
     assert "Win+Alt+B" in text and "Subtitle brightness (HDR)" in text
     assert text.count("- [ ]") >= 20  # checkboxes with expected results
+
+
+def test_readme_documents_the_bundled_java_menus() -> None:
+    """UPDATE2 E3: the README says the Java menus work without installing
+    anything, the download is about 45 MB larger, and programs on a disc run
+    on the PC and may try to use the internet. The stale claim that the app
+    does not include the Java files is gone."""
+    text = (_REPO / "README.md").read_text(encoding="utf-8")
+    assert "without installing anything" in text
+    assert "45 MB" in text
+    assert "run on your PC" in text
+    assert "internet" in text
+    assert "BD-J jar file that this" not in text
+
+
+def test_windows_testing_covers_the_java_menus() -> None:
+    """UPDATE2 E3: the checklist covers the Java menu scenarios — keyboard
+    and mouse, starting the movie from the menu, its audio and subtitle
+    choices, the P pop-up menu, back to the menu, a second Java disc,
+    closing with a menu open, and the descriptive track."""
+    text = (_REPO / "docs" / "WINDOWS_TESTING.md").read_text(encoding="utf-8")
+    assert "## Java (BD-J) menus" in text
+    for phrase in (
+        "arrow keys and Enter",
+        "pop-up menu",
+        "second Java disc",
+        "without restarting",
+        "descriptive",
+    ):
+        assert phrase in text, phrase

@@ -36,6 +36,11 @@ choose **More info** → **Run anyway**.
   All titles.
 - On-disc menus with keyboard and mouse, plus a title list for discs whose
   menus cannot run.
+- Java (BD-J) disc menus: the Java runtime is bundled with the app, so they
+  work without installing anything. The download is about 45 MB larger for
+  it.
+- Programs on a disc run on your PC, as in any Blu-ray player. Some discs
+  may try to use the internet; the app itself contains no network access.
 - HDR10 output on HDR displays; tone mapping for HDR and Dolby Vision on SDR
   displays.
 - Audio, subtitle and chapter switching, deinterlacing, audio passthrough and
@@ -95,9 +100,8 @@ You are responsible for following the laws where you live.
 
 - 4K UHD discs also depend on your optical drive; some drives read UHD
   slowly or not at all.
-- BD-J (Java) disc menus need a Java runtime and a BD-J jar file that this
-  app does not include. Without both, the main title plays instead, and the
-  app says so.
+- If the bundled Java for BD-J disc menus cannot start, the main title plays
+  instead, and the app says so.
 - The app is not code-signed, so Windows may warn on first run.
 - WindowsBluRay has not yet been tested with a wide range of discs; expect
   rough edges — please report what you find in this repository's issue
@@ -114,11 +118,15 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 python -m pip install -e .
 python tools\fetch_libmpv.py
+python tools\fetch_java.py
 python -m windowsbluray
 ```
 
 The `fetch_libmpv.py` step downloads the pinned libmpv build into `vendor\`
 and needs 7-Zip on PATH; without libmpv the app explains that it is missing.
+The `fetch_java.py` step downloads the Java runtime for the disc menus and
+builds the two BD-J jar files into `vendor\`; it needs a Java 17 compiler
+(`javac`) and git, and without it the BD-J disc menus stay disabled.
 Two switches help on any machine:
 
 - `python -m windowsbluray --demo` starts with an invented disc and no
@@ -135,15 +143,16 @@ PC.
 ```
 python -m pip install -r requirements-dev.txt
 python tools\fetch_libmpv.py
+python tools\fetch_java.py
 python -m PyInstaller WindowsBluRay.spec
 ```
 
 PyInstaller puts everything under `dist\WindowsBluRay\_internal`, but the app
 needs `libmpv-2.dll` beside the executable. Copy these four files beside
 `dist\WindowsBluRay\WindowsBluRay.exe`: `vendor\libmpv-2.dll`, `LICENSE`,
-`THIRD_PARTY.md` and `README.md`. The CI build job
-(`.github/workflows/ci.yml`) does exactly this, then runs the built exe's
-`--self-test`.
+`THIRD_PARTY.md` and `README.md`, and copy the `vendor\java` and `vendor\bdj`
+folders with them. The CI build job (`.github/workflows/ci.yml`) does exactly
+this, then runs the built exe's `--self-test`.
 
 ## License
 

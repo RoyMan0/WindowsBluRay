@@ -57,6 +57,13 @@ class StubMpv:
     # needs it; the player tests fire events by hand and leave it None.
     auto_end_file: Any = None
 
+    # UPDATE2 E2: tests set this class attribute to a list of
+    # (level, prefix, text) triples; every ``loadfile`` then emits them
+    # through the constructor's log handler, as if libmpv had logged them.
+    # The self-test's Java probe step needs it; the other tests leave it
+    # unset.
+    auto_log: Any = None
+
     def __init__(
         self,
         *flags: str,
@@ -120,6 +127,9 @@ class StubMpv:
     ) -> None:
         self.operations.append(f"loadfile:{filename}")
         self.loaded.append((filename, mode, index, options))
+        if self.auto_log:
+            for entry in self.auto_log:
+                self.emit_log(*entry)
         if self.auto_end_file is not None:
             self.fire_event(StubEvent(MpvEventID.END_FILE, self.auto_end_file))
 

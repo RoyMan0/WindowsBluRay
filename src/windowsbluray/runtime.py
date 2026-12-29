@@ -186,6 +186,16 @@ def java_ready() -> bool:
     return _java_ready
 
 
+def java_files_found() -> bool:
+    """True when the bundled ``java/`` and ``bdj/`` folders are complete.
+
+    UPDATE2 E2: the self-test's Java step needs to tell "the files are not
+    here" — a SKIP when running from source, a FAIL in a frozen build —
+    apart from "Java could not start", which is the probe's job.
+    """
+    return _find_java() is not None
+
+
 def prepare(settings: Settings) -> Path:
     """Set up the environment so python-mpv and libbluray find what they need.
 

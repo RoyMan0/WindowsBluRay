@@ -26,11 +26,84 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 18, update B
 - [x] Phase 19, update C
 - [x] Phase 20, update D
-- [ ] Phase 21, update E
+- [x] Phase 21, update E
 - [ ] Phase 22, update final check
 
 ## Decisions
 
+- Phase 21 implementation notes, recorded as the work landed. E1:
+  `disc/tiny_disc.py` holds the UPDATE2 bytes verbatim behind a public
+  `write(root)` that creates `BDMV/index.bdmv` and
+  `BDMV/PLAYLIST/00000.mpls`; the two new tests prove `open_source` reads
+  the disc as `MenuKind.BDJ` with one title of 600 seconds, one chapter at
+  0 and `is_uhd` false. E2: the self-test's new "start Java for disc
+  menus" step runs between the WAV step and the shutdown. It first asks the
+  new public `runtime.java_files_found()` whether the bundled pair is
+  there — that check runs *before* `import mpv`, so a machine without
+  libmpv still reports SKIP (a test pins that order; the first draft had
+  the import first and failed on this machine) — a frozen build without
+  the files fails, and a source run writes `SKIP  start Java for disc
+  menus: ...` and keeps the exit code. With the files, a second
+  `mpv.MPV` (the first player's options, `loglevel="trace"`, a log handler
+  that only appends to a list) loads `bd://menu` from a tiny disc written
+  to a `tempfile.mkdtemp` folder, and the step passes when a log line
+  contains `getBdjoN(00000.bdjo)` within `SELF_TEST_JAVA_TIMEOUT_S` (30 s,
+  which the tests shrink); on timeout it raises a new `StepFailure`
+  carrying the last 15 lines that mention `bdj`/`bd-j`/`java`/`jvm`
+  (case-insensitive), every token with a path separator replaced by
+  `[path]` so no folder name reaches the report. The new `StepSkip`
+  exception gives `record` its third outcome; a `StepFailure` prints its
+  detail lines under the FAIL line. The second player is terminated and
+  the folder deleted in a `finally`, so both happen before the first
+  player's shutdown step and even after a failure. `tests/mpv_stub.py`
+  gained an `auto_log` knob (like D4's `auto_end_file`) that fires trace
+  lines on `loadfile`. The report grew from 13 to 14 lines, so the two
+  line-count tests were updated to expect 13 OK plus one SKIP. E3: the
+  README's "What works" gained the bundled Java bullet (nothing to
+  install, the download is about 45 MB larger) and the disc-programs
+  bullet (programs run on the PC and may try to use the internet; the app
+  itself has no network access), the stale "this app does not include"
+  BD-J limit is replaced by the fallback fact, and both the from-source
+  and the release-build steps now run `tools/fetch_java.py`;
+  `docs/WINDOWS_TESTING.md` gained a "Java (BD-J) menus" section with the
+  eight E3 scenarios. Both documents are pinned by new tests in
+  `tests/test_packaging.py`. One test datum had to avoid a Linux home
+  directory path, which `check_public.py` bans. `__main__.py` is now about
+  456 lines, past the 350 guideline for the reasons already recorded in
+  Phases 3, 5, 6 and 17: the self-test is one cohesive unit and the Java
+  probe is one of its steps.
+- Phase 21 plan, decided up front: `UPDATE2.md` Part E items E1 to E3 only,
+  each with a failing test first, then the fix, then the box in `UPDATE2.md`
+  is ticked. E1: a new `src/windowsbluray/disc/tiny_disc.py` holds the
+  UPDATE2 byte-for-byte disc (a BD-J `index.bdmv` and a `00000.mpls` of 600
+  seconds) behind a public `write(root)` that creates `BDMV/index.bdmv` and
+  `BDMV/PLAYLIST/00000.mpls`; a test proves `open_source` reads it as
+  `MenuKind.BDJ` with one title of 600 seconds. E2: the self-test gains a
+  "start Java for disc menus" step between the WAV step and the shutdown:
+  a new public `runtime.java_files_found()` tells "the files are not here"
+  from "Java could not start" — a frozen build without the files fails, a
+  source run without them writes `SKIP  start Java for disc menus: ...` and
+  does not fail; with the files, a second `mpv.MPV` (same options as the
+  first, `loglevel="trace"`, a log handler that only appends) loads
+  `bd://menu` from a tiny disc written to a temporary folder, and the step
+  passes when a log line contains `getBdjoN(00000.bdjo)` within 30 seconds
+  (a module constant the tests shrink); on timeout it fails with the last 15
+  log lines that mention `bdj`/`BD-J`/`Java`/`jvm`, every path-like token
+  replaced by `[path]` so the report never carries folder names. The second
+  player is terminated in a `finally` — before the first player's shutdown
+  step — and the folder is deleted even after a failure. `tests/mpv_stub.py`
+  gains an `auto_log` knob (like D4's `auto_end_file`) so the stub can fire
+  trace lines on `loadfile`; the report's `record` helper learns the two new
+  outcomes (SKIP keeps the exit code, a StepFailure adds its detail lines
+  under the FAIL line). E3: `README.md` says the Java menus work without
+  installing anything, the download is about 45 MB larger, and programs on a
+  disc run on the PC and may try to use the internet (the stale "this app
+  does not include" BD-J limit is replaced); `docs/WINDOWS_TESTING.md` gains
+  a "Java (BD-J) menus" section covering keyboard and mouse, starting the
+  movie from the menu, audio and subtitles chosen in it, the P pop-up menu,
+  back to the menu, a second Java disc without restarting, closing the app
+  with a Java menu open, and a descriptive-track movie starting with the
+  main track. Both documents get pinning tests in `tests/test_packaging.py`.
 - Phase 20 plan, decided up front: `UPDATE2.md` Part D items D1 to D5 only,
   each with a failing test first, then the fix, then the box in `UPDATE2.md`
   is ticked. D1: `runtime.prepare()` step 1 looks for `java/` and `bdj/`
@@ -1123,6 +1196,24 @@ shutdown cancels the watchdog. Nothing here has run against a real Windows
 machine, a real JDK or a real BD-J disc — the Java tree, the platform and
 the hang are all faked; see "Needs Windows check".
 
+Phase 21, update E, is complete: `.venv/bin/python tools/check.py` passes
+with 920 tests. Every item got a failing test first: E1 the tiny BD-J disc
+(`disc/tiny_disc.py`, the UPDATE2 bytes verbatim behind a `write()` that
+creates `BDMV/index.bdmv` and `BDMV/PLAYLIST/00000.mpls`) is read by
+`open_source` as `MenuKind.BDJ` with one title of 600 seconds; E2 the
+self-test's "start Java for disc menus" step loads `bd://menu` from the
+tiny disc through a second trace-level player and passes when the Java log
+line `getBdjoN(00000.bdjo)` arrives within 30 seconds — a frozen build
+without the bundled files fails, a source run skips with the exit code
+kept, and a timeout reports the last 15 Java log lines with every folder
+name redacted; E3 the README and the Windows testing checklist document
+the bundled Java menus, the about-45-MB-larger download and the
+disc-programs fact, and the checklist gained the eight Java menu
+scenarios. Nothing here has run against a real Windows machine, a real JDK
+or a real BD-J disc — the Java tree, the tiny disc's effect on libbluray
+and the trace marker are all faked or unverified; see "Needs Windows
+check".
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -1345,3 +1436,12 @@ the hang are all faked; see "Needs Windows check".
   real Java menu (D4); and that the shutdown watchdog really ends a hung
   Java stop after eight seconds while a normal close cancels it (D5 — the
   tests fake a 0.1 s hang and a replaced exit).
+- The Phase 21 items on a real machine: that the tiny disc really makes
+  libbluray start Java — the `getBdjoN(00000.bdjo)` line must arrive in the
+  trace log within 30 seconds, which this machine cannot verify (no libmpv,
+  no Java, no network); that the marker really sits in the log *text* and
+  not only in the log prefix (the probe only reads the text); that the
+  frozen build's probe passes on the CI runner with the bundled `java/` and
+  `bdj/` folders beside the exe, and that a source run without them reports
+  SKIP; and that the redacted failure tail reads usefully on a real timeout
+  (the tests only feed it stub log lines).

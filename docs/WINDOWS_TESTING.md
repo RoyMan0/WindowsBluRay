@@ -93,6 +93,38 @@ percent, optical drive model, and which discs you used.
       **Expected:** the BD-J menu runs instead of the fallback. Java is
       bundled with the app; nothing needs to be configured.
 
+## Java (BD-J) menus
+
+- [ ] Play a disc with a Java (BD-J) menu, using the home page's "Disc menu"
+      button. Navigate with the arrow keys and Enter, then with the mouse
+      (hover and click); press F1 to F4 to reach the menu's colour buttons.
+      **Expected:** the Java menu runs — no "needs Java" notice appears
+      anywhere, and "Disc menu" was enabled on the home page; the menu
+      responds to keyboard and mouse at your display scaling.
+- [ ] Start the movie from the Java menu.
+      **Expected:** the movie plays and the app stays on the video page.
+- [ ] Choose an audio language or a subtitle language inside the Java menu,
+      then start the movie.
+      **Expected:** the movie follows the choices made in the menu.
+- [ ] During the movie, press P to open the disc's pop-up menu, and select
+      from it.
+      **Expected:** the pop-up menu appears over the movie and the movie
+      continues after the selection.
+- [ ] During the movie, open the disc menu again (Ctrl+M, or "Disc menu" in
+      the More popup).
+      **Expected:** the app saves the playback position first, then loads the
+      menu again; the movie can be started from it as usual.
+- [ ] Play a second Java disc without restarting the app.
+      **Expected:** its Java menu runs too — one Java runtime serves every
+      disc of the session, and no restart is needed.
+- [ ] Close the app while a Java menu is open.
+      **Expected:** the app saves the position and the settings, then closes
+      within about eight seconds even if the disc's Java program hangs (the
+      shutdown watchdog); no crash dialog.
+- [ ] Play a movie that offers a descriptive (audio description) track.
+      **Expected:** playback starts with the main track, not the descriptive
+      one; the app logs the track choice it made.
+
 ## Resume after restart
 
 - [ ] Play a title past the 10-minute mark and past the first 60 seconds,
