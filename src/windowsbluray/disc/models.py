@@ -33,6 +33,7 @@ class AudioStream:
     codec: str
     channels: str
     language: str
+    pid: int = 0  # the stream PID from block 1 (UPDATE2 A2); 0 when unknown
 
 
 @dataclass(frozen=True)

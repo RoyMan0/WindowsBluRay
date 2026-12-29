@@ -38,8 +38,9 @@ from PySide6.QtWidgets import (
 
 from windowsbluray import winapi
 from windowsbluray.disc.drives import DriveMonitor
-from windowsbluray.disc.models import DiscInfo, Title
+from windowsbluray.disc.models import DiscInfo, SourceKind, Title
 from windowsbluray.player import options as mpv_options
+from windowsbluray.player.audio_choice import better_audio_track
 from windowsbluray.player.base import Edition, PlayerBase, is_disc_menu
 from windowsbluray.resume import ResumeStore
 from windowsbluray.settings import Settings
@@ -47,7 +48,7 @@ from windowsbluray.settings import save as save_settings
 from windowsbluray.ui import keymap, stats, theme
 from windowsbluray.ui.home_page import HomePage
 from windowsbluray.ui.settings_dialog import SettingsDialog
-from windowsbluray.ui.track_menu import language_name
+from windowsbluray.ui.track_menu import audio_channels, audio_codec_name, language_name
 from windowsbluray.ui.video_page import VideoPage
 
 log = logging.getLogger(__name__)
@@ -161,6 +162,12 @@ class MainWindow(QMainWindow):
         self._was_maximized = False
         self._settings_dialog: SettingsDialog | None = None
         self._subs_applied = False
+        # UPDATE2 A1/A3: the target of the current playback, the track list
+        # as it last arrived, and the state of the automatic audio choice.
+        self._play_target: str | None = None
+        self._last_tracks: list = []
+        self._audio_choice_done = False
+        self._user_chosen_audio = False
         # The preset the player started with, so "auto" only applies a change.
         # FIXES B7: the battery state counts at startup, exactly as it does
         # in MpvPlayer's creation options, so the first power check agrees.
@@ -230,7 +237,7 @@ class MainWindow(QMainWindow):
         video.next_chapter_requested.connect(lambda: self._player.chapter_step(1))
         video.volume_selected.connect(self._on_volume_selected)
         video.mute_requested.connect(self._on_mute_requested)
-        video.audio_selected.connect(self._player.set_audio)
+        video.audio_selected.connect(self._on_audio_selected)
         video.subtitle_selected.connect(self._player.set_subtitle)
         video.subtitle_brightness_selected.connect(self._on_brightness_selected)
         video.deinterlace_selected.connect(self._on_deinterlace_selected)
@@ -404,6 +411,12 @@ class MainWindow(QMainWindow):
             self._player.attach(self._video.surface.winId())
             self._player_attached = True
         self._subs_applied = False  # "subtitles on by default" is once per session
+        # UPDATE2 A1/A3: a new playback remembers its target and starts the
+        # automatic audio choice over.
+        self._play_target = target
+        self._last_tracks = []
+        self._audio_choice_done = False
+        self._user_chosen_audio = False
         self._video.set_stats_source(self._player, self._settings)
         self._player.load_disc(info.device, target, start)
         winapi.keep_awake(True)  # FIXES C2: the PC stays awake while it plays
@@ -579,18 +592,23 @@ class MainWindow(QMainWindow):
 
         The editions that arrive with the first playback become the title
         list, kept on the home page so "All titles" works afterwards. A disc
-        whose titles the scanner already parsed keeps them.
+        whose titles the scanner already parsed keeps them. UPDATE2 A3: the
+        automatic audio choice also runs here, because the playing playlist
+        may only become known with the edition list.
         """
-        if self._disc is None or self._disc.titles:
-            return
-        titles = _titles_from_editions(editions)
-        if not titles:
-            return
-        self.show_disc(dataclasses.replace(self._disc, titles=titles))
+        if self._disc is not None and not self._disc.titles:
+            titles = _titles_from_editions(editions)
+            if titles:
+                self.show_disc(dataclasses.replace(self._disc, titles=titles))
+        self._maybe_choose_audio(self._last_tracks)
 
     def _on_tracks_changed(self, tracks: list) -> None:
         """Render the tracks, and turn subtitles on once per session (8.8)."""
+        self._last_tracks = list(tracks)
         self._video.set_tracks(tracks)
+        self._maybe_choose_audio(tracks)
+        if self._play_target == "menu":
+            return  # UPDATE2 A1: the disc's own menu drives the tracks there
         if self._subs_applied or not self._settings.subtitles_on:
             return
         # FIXES B5: prefer the configured language, but only mark the job
@@ -600,6 +618,52 @@ class MainWindow(QMainWindow):
             return
         self._subs_applied = True  # a later user choice is never overridden
         self._player.set_subtitle(track_id)
+
+    def _maybe_choose_audio(self, tracks: list) -> None:
+        """UPDATE2 A3: do not start with a descriptive or commentary track.
+
+        Runs on every track-list and edition change until the playing title
+        is known and a track is selected, then applies the choice at most
+        once per playback. It never runs for the target ``menu`` (the disc's
+        own menu drives the tracks there), never for a disc without parsed
+        titles (an ISO), and never after the user has chosen an audio
+        track. The choice is logged with the language, codec and channels.
+        """
+        if self._play_target == "menu":
+            return
+        if self._audio_choice_done or self._user_chosen_audio:
+            return
+        disc = self._disc
+        if disc is None or disc.kind is SourceKind.ISO:
+            return  # an ISO is never parsed, so there are no parsed titles
+        playlist = self._player.current_playlist()
+        if playlist is None:
+            return  # the playing title is not known yet
+        title = next((item for item in disc.titles if item.playlist == playlist), None)
+        if title is None or not title.audio:
+            return
+        chosen = better_audio_track(tracks, title.audio)
+        if chosen is None:
+            return
+        self._audio_choice_done = True
+        self._player.set_audio(chosen)
+        entry = next(
+            (item for item in tracks if isinstance(item, dict) and item.get("id") == chosen), None
+        )
+        if isinstance(entry, dict):
+            log.info(
+                "audio choice: %s · %s · %s",
+                entry.get("lang") or "?",
+                audio_codec_name(entry) or "?",
+                audio_channels(entry) or "?",
+            )
+
+    def _on_audio_selected(self, track_id: int) -> None:
+        """A track the user picked in our popup or with a key always applies,
+        and once picked, the automatic audio choice never runs again for this
+        playback (UPDATE2 A1/A3)."""
+        self._user_chosen_audio = True
+        self._player.set_audio(track_id)
 
     def _maybe_hdr_hint(self, _info: dict) -> None:
         """Show the one-time HDR hint when HDR is tone-mapped to SDR (8.7)."""

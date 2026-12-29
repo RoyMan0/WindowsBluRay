@@ -25,7 +25,7 @@ from windowsbluray.settings import Settings
 from windowsbluray.ui import theme
 from windowsbluray.ui.controls import BOTTOM_BAR_HEIGHT, TOP_BAR_HEIGHT, BottomBar, TopBar
 from windowsbluray.ui.keymap import Action
-from windowsbluray.ui.overlay import MessageOverlay
+from windowsbluray.ui.overlay import MessageOverlay, Toast
 from windowsbluray.ui.stats import StatsPanel
 from windowsbluray.ui.surface import VideoSurface
 from windowsbluray.ui.track_menu import (
@@ -34,6 +34,7 @@ from windowsbluray.ui.track_menu import (
     TrackPopup,
     chapter_times,
     next_track_id,
+    track_labels,
 )
 
 log = logging.getLogger(__name__)
@@ -124,6 +125,7 @@ class VideoPage(QWidget):
         self.stats_panel = StatsPanel(self)
         self.message_overlay = MessageOverlay(self)
         self.message_overlay.closed.connect(self._on_message_closed)
+        self.toast = Toast(self)  # UPDATE2 A4: "Audio: ..." / "Subtitles: ..."
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
@@ -154,14 +156,14 @@ class VideoPage(QWidget):
         self.bottom_bar.more_requested.connect(self._on_more_requested)
         # Popups.
         self.audio_popup.track_selected.connect(self._on_audio_track_selected)
-        self.audio_popup.brightness_changed.connect(self.subtitle_brightness_selected.emit)
         self.subtitle_popup.track_selected.connect(self._on_subtitle_track_selected)
-        self.subtitle_popup.brightness_changed.connect(self.subtitle_brightness_selected.emit)
         self.chapter_popup.chapter_selected.connect(self._on_chapter_selected)
         self.more_popup.menu_requested.connect(self._on_more_menu)
         self.more_popup.titles_requested.connect(self._on_more_titles)
         self.more_popup.deinterlace_selected.connect(self._on_more_deinterlace)
         self.more_popup.quality_selected.connect(self._on_more_quality)
+        # UPDATE2 A6: the brightness slider lives in the More popup now.
+        self.more_popup.brightness_changed.connect(self.subtitle_brightness_selected.emit)
         self.more_popup.playback_info_requested.connect(self.playback_info_requested.emit)
         self.more_popup.settings_requested.connect(self.settings_requested.emit)
         # "Playback info" toggles the stats panel, which lives on this page.
@@ -205,6 +207,7 @@ class VideoPage(QWidget):
         self._recent_logs.clear()
         self.close_popups()
         self.message_overlay.hide()
+        self.toast.hide()  # UPDATE2 A4: no toast from an earlier session
         self.top_bar.set_disc_name(disc_name)
         self.bottom_bar.set_position(0.0)
         self.bottom_bar.set_duration(0.0)
@@ -253,9 +256,7 @@ class VideoPage(QWidget):
         if self._open_popup is self.audio_popup:
             self.audio_popup.set_audio(self._tracks, self._current_track_id("audio"))
         elif self._open_popup is self.subtitle_popup:
-            self.subtitle_popup.set_subtitles(
-                self._tracks, self._current_track_id("sub"), self._settings.subtitle_brightness
-            )
+            self.subtitle_popup.set_subtitles(self._tracks, self._current_track_id("sub"))
 
     def set_chapters(self, entries: list) -> None:
         self._chapter_times, self._chapter_titles = chapter_times(entries)
@@ -338,10 +339,12 @@ class VideoPage(QWidget):
             track_id = next_track_id(self._tracks, "audio", self._current_track_id("audio"))
             if track_id is not None:
                 self.audio_selected.emit(track_id)
+                self._show_track_toast("audio", track_id)  # UPDATE2 A4
         elif action is Action.NEXT_SUBTITLE:
             track_id = next_track_id(self._tracks, "sub", self._current_track_id("sub"))
             if track_id is not None:
                 self.subtitle_selected.emit(track_id)
+                self._show_track_toast("sub", track_id)  # UPDATE2 A4
         elif action is Action.CYCLE_DEINTERLACE:
             self._cycle_deinterlace()
         elif action is Action.PLAYBACK_INFO:
@@ -400,7 +403,6 @@ class VideoPage(QWidget):
             lambda: self.subtitle_popup.set_subtitles(
                 self._tracks,
                 self._current_track_id("sub"),
-                self._settings.subtitle_brightness,
             ),
         )
 
@@ -415,7 +417,9 @@ class VideoPage(QWidget):
         self._toggle_popup(
             self.more_popup,
             self.bottom_bar.more_button,
-            lambda: self.more_popup.refresh(self._deinterlace, self._quality),
+            lambda: self.more_popup.refresh(
+                self._deinterlace, self._quality, self._settings.subtitle_brightness
+            ),
         )
 
     def _toggle_popup(
@@ -450,12 +454,30 @@ class VideoPage(QWidget):
         if value is not None:
             self._last_track["audio"] = int(value)
             self.audio_selected.emit(int(value))
+            self._show_track_toast("audio", int(value))  # UPDATE2 A4
         self.close_popups()
 
     def _on_subtitle_track_selected(self, value: int | None) -> None:
         self._last_track["sub"] = int(value) if value is not None else None
         self.subtitle_selected.emit(value)
+        self._show_track_toast("sub", value)  # UPDATE2 A4
         self.close_popups()
+
+    def _show_track_toast(self, kind: str, track_id: int | None) -> None:
+        """UPDATE2 A4: show what a key or a popup just changed, with the
+        same numbered label the popup row shows (A5)."""
+        if kind == "sub" and track_id is None:
+            text = "Subtitles: Off"
+        else:
+            prefix = "Audio: " if kind == "audio" else "Subtitles: "
+            text = ""
+            for tid, label in track_labels(self._tracks, kind):
+                if tid == track_id:
+                    text = prefix + label
+                    break
+        if text:
+            self.toast.show_message(text)
+            self._place_overlays()
 
     def _on_chapter_selected(self, moment: float) -> None:
         self.seek_requested.emit(moment)
@@ -514,6 +536,7 @@ class VideoPage(QWidget):
             self.more_popup,
             self.stats_panel,
             self.message_overlay,
+            self.toast,
         )
 
     def _activity(self) -> None:
@@ -575,6 +598,13 @@ class VideoPage(QWidget):
             self.stats_panel.place(QRect(x, y, panel_width, self.stats_panel.height()))
         if self.message_overlay.isVisible():
             self._place_message()
+        if self.toast.isVisible():
+            # UPDATE2 A4: top centre of the video, just below the top bar,
+            # so it never covers the Back button or the disc name.
+            width = self.toast.width()
+            x = origin.x() + max(0, (self.surface.width() - width) // 2)
+            y = origin.y() + TOP_BAR_HEIGHT + theme.SPACING
+            self.toast.place(QRect(x, y, width, self.toast.height()))
 
     def _place_popup(self, popup: TrackPopup | ChapterPopup | MorePopup) -> None:
         origin = self.surface.mapToGlobal(QPoint(0, 0))

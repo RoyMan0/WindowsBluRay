@@ -131,10 +131,11 @@ percent, optical drive model, and which discs you used.
 
 ## Subtitle brightness
 
-- [ ] On an HDR disc, open the subtitle popup and move the "HDR brightness"
-      slider (50 to 1000 nits).
+- [ ] On an HDR disc, open the more popup and move the
+      "Subtitle brightness (HDR)" slider (50 to 1000 nits).
       **Expected:** image subtitles get brighter and dimmer live; the value is
-      stored and survives a restart.
+      stored and survives a restart. The slider row keeps the popup's
+      background — no darker box around it.
 
 ## Passthrough to a receiver
 

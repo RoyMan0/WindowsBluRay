@@ -453,18 +453,29 @@ def test_subtitle_off_row(qtbot: QtBot) -> None:
 
 
 def test_subtitle_brightness_follows_the_settings(qtbot: QtBot) -> None:
+    """A6: the slider lives in the More popup now; it shows the stored
+    value and a change still reaches the page's signal."""
     settings = Settings()
     settings.subtitle_brightness = 200
     page = make_page(qtbot, settings=settings)
     page.set_tracks(AUDIO_TRACKS)
-    page._on_subtitles_requested()
-    slider = page.subtitle_popup.brightness_slider
+    page._on_more_requested()
+    slider = page.more_popup.brightness_slider
     assert slider is not None
     assert slider.value() == 200
     values: list[int] = []
     page.subtitle_brightness_selected.connect(values.append)
     slider.setValue(500)
     assert values == [500]
+
+
+def test_subtitle_popup_has_no_brightness_slider(qtbot: QtBot) -> None:
+    """A6: the subtitle popup only lists tracks now."""
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_subtitles_requested()
+    assert not hasattr(page.subtitle_popup, "brightness_slider")
+    assert [row.text for row in page.subtitle_popup.rows()] == ["Off", "English", "French"]
 
 
 def test_chapter_ticks_and_selection(qtbot: QtBot) -> None:
@@ -532,6 +543,76 @@ def test_toggling_a_popup_closed(qtbot: QtBot) -> None:
     page._on_more_requested()  # opening another closes the first
     assert not page.audio_popup.isVisible()
     assert page.more_popup.isVisible()
+
+
+# --- UPDATE2 A4: a toast when a track changes --------------------------------
+
+
+def test_audio_key_shows_a_toast(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page.perform(Action.NEXT_AUDIO)
+    assert page.toast.isVisible()
+    assert page.toast.text == "Audio: English · Dolby TrueHD · 7.1"
+
+
+def test_audio_popup_selection_shows_a_toast(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_audio_requested()
+    page.audio_popup.rows()[1].clicked.emit()  # German · DTS-HD MA
+    assert page.toast.text == "Audio: German · DTS-HD MA"
+    assert page.toast.isVisible()
+
+
+def test_subtitle_key_shows_a_toast(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page.perform(Action.NEXT_SUBTITLE)
+    assert page.toast.text == "Subtitles: English"
+
+
+def test_subtitle_off_row_shows_a_toast(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    page._on_subtitles_requested()
+    page.subtitle_popup.rows()[0].clicked.emit()  # "Off"
+    assert page.toast.text == "Subtitles: Off"
+
+
+def test_toast_uses_the_numbered_label(qtbot: QtBot) -> None:
+    """A5 in the toast: the second of two "English" subtitle tracks is
+    numbered, exactly like its popup row."""
+    page = make_page(qtbot)
+    tracks = [
+        {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
+        {"id": 5, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
+    ]
+    page.set_tracks(tracks)
+    page._on_subtitles_requested()
+    page.subtitle_popup.rows()[2].clicked.emit()  # the second "English"
+    assert page.toast.text == "Subtitles: English (2)"
+
+
+def test_toast_is_not_shown_for_track_lists_from_the_player(qtbot: QtBot) -> None:
+    """A4: only a key or a popup changes a track with a toast; a track list
+    arriving from the player (a disc-menu choice, the automatic audio
+    choice) stays quiet."""
+    page = make_page(qtbot)
+    page.set_tracks(AUDIO_TRACKS)
+    assert not page.toast.isVisible()
+
+
+def test_toast_is_placed_at_the_top_centre_of_the_video(qtbot: QtBot) -> None:
+    page = make_page(qtbot)
+    page.resize(800, 500)
+    QApplication.processEvents()
+    page.set_tracks(AUDIO_TRACKS)
+    page.perform(Action.NEXT_AUDIO)
+    origin = page.surface.mapToGlobal(QPoint(0, 0))
+    expected_x = origin.x() + (page.surface.width() - page.toast.width()) // 2
+    assert page.toast.x() == expected_x
+    assert page.toast.y() == origin.y() + TOP_BAR_HEIGHT + theme.SPACING
 
 
 # --- errors, notices and buffering ---------------------------------------------

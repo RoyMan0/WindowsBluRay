@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import QEnterEvent
 from pytestqt.qtbot import QtBot
 
-from windowsbluray.ui.overlay import MessageOverlay, OverlayWindow, no_focus
+from windowsbluray.ui.overlay import MessageOverlay, OverlayWindow, Toast, no_focus
 
 
 def make_overlay(qtbot: QtBot) -> OverlayWindow:
@@ -122,3 +122,50 @@ def test_empty_detail_is_hidden(qtbot: QtBot) -> None:
     overlay = make_message(qtbot)
     overlay.set_message("Buffering...", "")
     assert overlay._detail.isVisibleTo(overlay) is False
+
+
+# --- the toast (UPDATE2 A4) ---------------------------------------------------
+
+
+def make_toast(qtbot: QtBot) -> Toast:
+    toast = Toast()
+    qtbot.addWidget(toast)
+    return toast
+
+
+def test_toast_shows_its_text(qtbot: QtBot) -> None:
+    toast = make_toast(qtbot)
+    assert toast.text == ""
+    assert not toast.isVisible()
+    toast.show_message("Audio: English · Dolby TrueHD · 7.1")
+    assert toast.isVisible()
+    assert toast.text == "Audio: English · Dolby TrueHD · 7.1"
+
+
+def test_toast_takes_no_focus_and_lets_clicks_pass(qtbot: QtBot) -> None:
+    """A4: the toast never takes focus, and mouse clicks go through it to
+    the video underneath."""
+    toast = make_toast(qtbot)
+    flags = toast.windowFlags()
+    assert flags & Qt.WindowType.Tool
+    assert flags & Qt.WindowType.FramelessWindowHint
+    assert flags & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert toast.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+
+def test_toast_hides_after_its_duration(qtbot: QtBot) -> None:
+    toast = make_toast(qtbot)
+    toast.show_message("Subtitles: Off", duration_ms=60)
+    assert toast.isVisible()
+    qtbot.waitUntil(lambda: not toast.isVisible(), timeout=3000)
+
+
+def test_toast_restarting_resets_the_timer(qtbot: QtBot) -> None:
+    toast = make_toast(qtbot)
+    toast.show_message("Subtitles: Off", duration_ms=60)
+    qtbot.wait(30)
+    toast.show_message("Audio: German", duration_ms=60)  # restarts the timer
+    qtbot.wait(30)
+    assert toast.isVisible()  # still up: the second message restarted it
+    assert toast.text == "Audio: German"
+    qtbot.waitUntil(lambda: not toast.isVisible(), timeout=3000)

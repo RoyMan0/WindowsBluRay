@@ -2,7 +2,7 @@
 
 The label helpers are checked against the plan's example row
 ``English · Dolby TrueHD · 7.1``; the popups for their rows, check marks,
-"Off" row, brightness slider and selection signals.
+"Off" row, the more popup's brightness slider and selection signals.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
+from PySide6.QtCore import QMargins
 from PySide6.QtWidgets import QApplication, QLabel
 from pytestqt.qtbot import QtBot
 
@@ -17,6 +18,7 @@ from windowsbluray.ui import theme
 from windowsbluray.ui.overlay import OverlayWindow
 from windowsbluray.ui.track_menu import (
     ChapterPopup,
+    MenuRow,
     MorePopup,
     TrackPopup,
     channel_label,
@@ -25,6 +27,7 @@ from windowsbluray.ui.track_menu import (
     language_name,
     next_track_id,
     track_label,
+    track_labels,
 )
 
 
@@ -46,6 +49,14 @@ AUDIO_TRACKS = [
 SUB_TRACKS = [
     {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
     {"id": 5, "type": "sub", "lang": "fr", "codec": "hdmv-pgs"},
+]
+
+# UPDATE2 A5: a real disc listed "English" twice in the subtitle popup.
+DUPE_SUBS = [
+    {"id": 4, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
+    {"id": 5, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
+    {"id": 6, "type": "sub", "lang": "fr", "codec": "hdmv-pgs"},
+    {"id": 7, "type": "sub", "lang": "en", "codec": "hdmv-pgs"},
 ]
 
 
@@ -133,6 +144,42 @@ def test_subtitle_row() -> None:
     assert track_label({"id": 4, "type": "sub", "lang": "fr"}, "sub") == "French"
 
 
+# --- UPDATE2 A5: telling equal tracks apart ----------------------------------
+
+
+def test_duplicate_rows_are_numbered_from_the_second_on() -> None:
+    """A5: a real disc listed "English" twice; the rows are numbered
+    English, English (2), English (3), and the track ids come along."""
+    labels = track_labels(DUPE_SUBS, "sub")
+    assert [track_id for track_id, _label in labels] == [4, 5, 6, 7]
+    assert [label for _track_id, label in labels] == [
+        "English",
+        "English (2)",
+        "French",
+        "English (3)",
+    ]
+
+
+def test_audio_duplicates_are_numbered_too() -> None:
+    tracks = [
+        {"id": 1, "type": "audio", "lang": "en", "codec": "ac3", "demux-channel-count": 2},
+        {"id": 2, "type": "audio", "lang": "en", "codec": "ac3", "demux-channel-count": 2},
+    ]
+    assert [label for _track_id, label in track_labels(tracks, "audio")] == [
+        "English · Dolby Digital · 2.0",
+        "English · Dolby Digital · 2.0 (2)",
+    ]
+
+
+def test_single_tracks_keep_their_plain_label() -> None:
+    assert [label for _track_id, label in track_labels(SUB_TRACKS, "sub")] == [
+        "English",
+        "French",
+    ]
+    # Entries of the other kind never enter the list.
+    assert track_labels(DUPE_SUBS, "audio") == []
+
+
 def test_next_track_id_cycles() -> None:
     assert next_track_id(AUDIO_TRACKS, "audio", 1) == 2
     assert next_track_id(AUDIO_TRACKS, "audio", 2) == 1  # wraps around
@@ -186,15 +233,15 @@ def test_audio_selection_emits_the_track_id(qtbot: QtBot) -> None:
 
 def test_audio_popup_has_no_brightness_slider(qtbot: QtBot) -> None:
     popup = make_audio_popup(qtbot)
-    assert popup.brightness_slider is None
+    assert not hasattr(popup, "brightness_slider")
 
 
 # --- the subtitle popup ------------------------------------------------------
 
 
-def make_subtitle_popup(qtbot: QtBot, current: int | None = 4, brightness: int = 150) -> TrackPopup:
+def make_subtitle_popup(qtbot: QtBot, current: int | None = 4) -> TrackPopup:
     popup = make_popup(qtbot, TrackPopup())
-    popup.set_subtitles(SUB_TRACKS, current, brightness)
+    popup.set_subtitles(SUB_TRACKS, current)
     return popup
 
 
@@ -214,34 +261,41 @@ def test_subtitle_selection_of_off_emits_none(qtbot: QtBot) -> None:
     assert selected == [None]
 
 
-def test_subtitle_brightness_slider_range_and_label(qtbot: QtBot) -> None:
+def test_subtitle_popup_has_no_brightness_slider(qtbot: QtBot) -> None:
+    """A6: the brightness slider moved to the More popup; the subtitle
+    popup has none, and TrackPopup carries no brightness API at all."""
     popup = make_subtitle_popup(qtbot)
-    slider = popup.brightness_slider
-    assert slider is not None
-    assert slider.minimum() == 50
-    assert slider.maximum() == 1000
-    assert slider.value() == 150
-    # The last row is the slider row, labelled "HDR brightness".
-    row = popup.widgets()[-1]
-    assert any(child.text() == "HDR brightness" for child in row.findChildren(QLabel))
+    assert not hasattr(popup, "brightness_slider")
+    assert not hasattr(popup, "brightness_changed")
+    assert [row.text for row in popup.rows()] == ["Off", "English", "French"]
 
 
-def test_brightness_out_of_range_is_clamped(qtbot: QtBot) -> None:
-    popup = make_subtitle_popup(qtbot, brightness=5)
-    assert popup.brightness_slider is not None
-    assert popup.brightness_slider.value() == 50
-    popup2 = make_subtitle_popup(qtbot, brightness=5000)
-    assert popup2.brightness_slider is not None
-    assert popup2.brightness_slider.value() == 1000
+# --- UPDATE2 A5 in the popup --------------------------------------------------
 
 
-def test_brightness_slider_emits(qtbot: QtBot) -> None:
-    popup = make_subtitle_popup(qtbot)
-    values: list[int] = []
-    popup.brightness_changed.connect(values.append)
-    assert popup.brightness_slider is not None
-    popup.brightness_slider.setValue(300)
-    assert values == [300]
+def test_subtitle_popup_numbers_duplicate_rows(qtbot: QtBot) -> None:
+    """A5: the popup shows English, English (2), French, English (3), and
+    the check mark still lands on the current track."""
+    popup = make_popup(qtbot, TrackPopup())
+    popup.set_subtitles(DUPE_SUBS, current=5)
+    rows = popup.rows()
+    assert [row.text for row in rows] == [
+        "Off",
+        "English",
+        "English (2)",
+        "French",
+        "English (3)",
+    ]
+    assert [row.checked for row in rows] == [False, False, True, False, False]
+
+
+def test_duplicate_row_selection_emits_its_own_id(qtbot: QtBot) -> None:
+    popup = make_popup(qtbot, TrackPopup())
+    popup.set_subtitles(DUPE_SUBS, current=4)
+    selected: list[object] = []
+    popup.track_selected.connect(selected.append)
+    popup.rows()[2].clicked.emit()  # the second "English"
+    assert selected == [5]
 
 
 # --- the chapter popup -------------------------------------------------------
@@ -268,13 +322,25 @@ def test_chapter_selection_emits_the_time(qtbot: QtBot) -> None:
 # --- the more popup ----------------------------------------------------------
 
 
-def test_more_popup_lists_every_item_in_order(qtbot: QtBot) -> None:
+def make_more_popup(qtbot: QtBot, brightness: int = 150) -> MorePopup:
     popup = make_popup(qtbot, MorePopup())
-    popup.refresh("yes", "quality")
-    texts = [
-        widget.text() if isinstance(widget, QLabel) else widget.text for widget in popup.widgets()
-    ]
-    assert texts == [
+    popup.refresh("auto", "auto", brightness)
+    return popup
+
+
+def _widget_text(widget: object) -> str:
+    """The text a popup widget contributes to the order test; the slider row
+    has no label of its own."""
+    if isinstance(widget, QLabel):
+        return widget.text()
+    if isinstance(widget, MenuRow):
+        return widget.text
+    return "<brightness row>"
+
+
+def test_more_popup_lists_every_item_in_order(qtbot: QtBot) -> None:
+    popup = make_more_popup(qtbot)
+    assert [_widget_text(widget) for widget in popup.widgets()] == [
         "Disc menu",
         "All titles",
         "Deinterlace",
@@ -285,6 +351,8 @@ def test_more_popup_lists_every_item_in_order(qtbot: QtBot) -> None:
         "Auto",
         "Quality",
         "Performance",
+        "Subtitle brightness (HDR)",
+        "<brightness row>",
         "Playback info",
         "Settings",
     ]
@@ -292,14 +360,14 @@ def test_more_popup_lists_every_item_in_order(qtbot: QtBot) -> None:
 
 def test_more_popup_marks_the_current_values(qtbot: QtBot) -> None:
     popup = make_popup(qtbot, MorePopup())
-    popup.refresh("yes", "quality")
+    popup.refresh("yes", "quality", 150)
     checked = {row.text for row in popup.rows() if row.checked}
     assert checked == {"On", "Quality"}
 
 
 def test_more_popup_selections(qtbot: QtBot) -> None:
     popup = make_popup(qtbot, MorePopup())
-    popup.refresh("auto", "auto")
+    popup.refresh("auto", "auto", 150)
     rows = {row.text: row for row in popup.rows()}
     with qtbot.waitSignal(popup.deinterlace_selected, timeout=1000) as blocker:
         rows["Off"].clicked.emit()
@@ -315,6 +383,86 @@ def test_more_popup_selections(qtbot: QtBot) -> None:
         rows["Playback info"].clicked.emit()
     with qtbot.waitSignal(popup.settings_requested, timeout=1000):
         rows["Settings"].clicked.emit()
+
+
+# --- UPDATE2 A6: the brightness slider lives here now -----------------------
+
+
+def test_more_brightness_slider_range_and_value(qtbot: QtBot) -> None:
+    """A6: the slider spans 50 to 1000 nits and shows the stored value,
+    under the header "Subtitle brightness (HDR)" between the Quality rows
+    and "Playback info"."""
+    popup = make_more_popup(qtbot)
+    slider = popup.brightness_slider
+    assert slider is not None
+    assert slider.minimum() == 50
+    assert slider.maximum() == 1000
+    assert slider.value() == 150
+    widgets = popup.widgets()
+    quality_at = next(
+        index
+        for index, widget in enumerate(widgets)
+        if isinstance(widget, MenuRow) and widget.text == "Performance"
+    )
+    header_at = next(
+        index
+        for index, widget in enumerate(widgets)
+        if isinstance(widget, QLabel) and widget.text() == "Subtitle brightness (HDR)"
+    )
+    row = slider.parentWidget()
+    slider_at = next(index for index, widget in enumerate(widgets) if widget is row)
+    info_at = next(
+        index
+        for index, widget in enumerate(widgets)
+        if isinstance(widget, MenuRow) and widget.text == "Playback info"
+    )
+    assert quality_at < header_at == slider_at - 1 < info_at
+
+
+def test_brightness_row_is_built_like_a_menu_row(qtbot: QtBot) -> None:
+    """A6: the slider row must have the same background as the popup, so
+    it is built exactly like a MenuRow — same role, margins and minimum
+    height. The darker box on Windows came from a row that did not pick
+    up the transparent-row rule."""
+    popup = make_more_popup(qtbot)
+    slider = popup.brightness_slider
+    assert slider is not None
+    row = slider.parentWidget()
+    assert row is not None
+    assert row.property("role") == "row"
+    assert row.minimumHeight() == theme.CONTROL_MIN_HEIGHT
+    layout = row.layout()
+    assert layout is not None
+    margins: QMargins = layout.contentsMargins()
+    assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (12, 6, 12, 6)
+
+
+def test_more_brightness_out_of_range_is_clamped(qtbot: QtBot) -> None:
+    popup = make_more_popup(qtbot, brightness=5)
+    assert popup.brightness_slider is not None
+    assert popup.brightness_slider.value() == 50
+    popup2 = make_more_popup(qtbot, brightness=5000)
+    assert popup2.brightness_slider is not None
+    assert popup2.brightness_slider.value() == 1000
+
+
+def test_more_brightness_slider_emits(qtbot: QtBot) -> None:
+    popup = make_more_popup(qtbot)
+    values: list[int] = []
+    popup.brightness_changed.connect(values.append)
+    assert popup.brightness_slider is not None
+    popup.brightness_slider.setValue(300)
+    assert values == [300]
+
+
+def test_rebuilding_the_more_popup_does_not_emit_brightness(qtbot: QtBot) -> None:
+    """A6: the popup is rebuilt on every open; that must not fire a
+    brightness change for the stored value."""
+    popup = make_more_popup(qtbot)
+    values: list[int] = []
+    popup.brightness_changed.connect(values.append)
+    popup.refresh("auto", "auto", 150)  # rebuilt with the same value
+    assert values == []
 
 
 def test_popup_content_height_grows_with_rows(qtbot: QtBot) -> None:
@@ -334,7 +482,7 @@ def test_popup_sized_to_its_content_does_not_scroll(qtbot: QtBot) -> None:
     least 36 px tall. A popup sized to its content fits without
     scrolling."""
     popup = make_popup(qtbot, TrackPopup())
-    popup.set_subtitles(SUB_TRACKS, current=4, brightness=500)
+    popup.set_subtitles(SUB_TRACKS, current=4)
     popup.resize(popup.width(), popup.content_height())
     popup.show()
     QApplication.processEvents()
@@ -350,7 +498,7 @@ def test_popup_with_headers_sizes_to_its_content(qtbot: QtBot) -> None:
     """E7: the same must hold for the More popup, whose header labels
     carry stylesheet padding."""
     popup = make_popup(qtbot, MorePopup())
-    popup.refresh("yes", "quality")
+    popup.refresh("yes", "quality", 150)
     popup.resize(popup.width(), popup.content_height())
     popup.show()
     QApplication.processEvents()

@@ -12,7 +12,7 @@ the video without covering anything else.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QEnterEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -175,3 +175,45 @@ class MessageOverlay(OverlayWindow):
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(self._copy_text)
+
+
+TOAST_MS = 2000  # the toast shows for two seconds (UPDATE2 A4)
+
+
+class Toast(OverlayWindow):
+    """A short confirmation at the top centre of the video (UPDATE2 A4).
+
+    Pressing A or S used to switch the track without any message, so a track
+    could change by accident. The toast shows what a key or a popup just
+    changed — an audio track, a subtitle track — for two seconds. It takes
+    no focus like every overlay, and mouse clicks pass straight through it to
+    the video underneath, so a click still toggles pause while it is up.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(
+            theme.SPACING * 2, theme.SPACING, theme.SPACING * 2, theme.SPACING
+        )
+        self._label = QLabel()
+        layout.addWidget(self._label)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(TOAST_MS)
+        self._timer.timeout.connect(self.hide)
+
+    @property
+    def text(self) -> str:
+        """The toast's message; a deliberate test-surface accessor."""
+        return self._label.text()
+
+    def show_message(self, text: str, duration_ms: int = TOAST_MS) -> None:
+        """Show ``text`` for ``duration_ms`` and then hide again. The video
+        page places the toast; this only shows and sizes it."""
+        self._label.setText(text)
+        self.adjustSize()
+        self.show()
+        self._timer.setInterval(duration_ms)
+        self._timer.start()

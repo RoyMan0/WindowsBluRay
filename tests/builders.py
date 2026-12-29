@@ -55,10 +55,22 @@ def _lang(language: str) -> bytes:
     return language.encode("ascii")[:3].ljust(3, b"\x00")
 
 
-def _stream_entry(payload: bytes) -> bytes:
-    """Two length-prefixed blocks; block 1 is filler the parser skips."""
-    block1 = b"\x00"
+def _stream_entry(payload: bytes, block1: bytes = b"\x00") -> bytes:
+    """Two length-prefixed blocks; block 1 carries the stream type and PID."""
     return _u8(len(block1)) + block1 + _u8(len(payload)) + payload
+
+
+def _pid_block(stream_type: int, pid: int) -> bytes:
+    """Stream-entry block 1 for UPDATE2 A2: the first byte is the stream type,
+    and the PID is the big-endian ``u16`` at offset 1 (type 1), offset 3
+    (type 2) or offset 2 (types 3 and 4). Any other type carries no PID."""
+    if stream_type == 1:
+        return bytes([1, (pid >> 8) & 0xFF, pid & 0xFF])
+    if stream_type == 2:
+        return bytes([2, 0, 0, (pid >> 8) & 0xFF, pid & 0xFF])
+    if stream_type in (3, 4):
+        return bytes([stream_type, 0, (pid >> 8) & 0xFF, pid & 0xFF])
+    return bytes([stream_type])
 
 
 def video_entry(
@@ -71,10 +83,19 @@ def video_entry(
 
 
 def audio_entry(
-    codec: str = "Dolby TrueHD", channels: str = "Stereo + Surround", language: str = "eng"
+    codec: str = "Dolby TrueHD",
+    channels: str = "Stereo + Surround",
+    language: str = "eng",
+    stream_type: int = 0,
+    pid: int = 0,
 ) -> bytes:
+    """One audio stream entry.
+
+    UPDATE2 A2: ``stream_type`` and ``pid`` place the PID in block 1 the way
+    the spec says; the default type 0 carries no PID, like the old filler.
+    """
     payload = bytes([AUDIO_CODINGS[codec], CHANNELS[channels] << 4]) + _lang(language)
-    return _stream_entry(payload)
+    return _stream_entry(payload, block1=_pid_block(stream_type, pid))
 
 
 def pg_entry(language: str = "eng") -> bytes:

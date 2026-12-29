@@ -9,6 +9,7 @@ sweep where every prefix of a valid file is a valid title or raises
 from __future__ import annotations
 
 import random
+import struct
 
 import builders
 import pytest
@@ -191,6 +192,54 @@ def test_language_is_cleaned() -> None:
     )
     title = parse_mpls(builders.mpls_file([item]), 831)
     assert title.audio[0].language == "de"  # the NUL padding is stripped
+
+
+# --- UPDATE2 A2: the PID of each audio stream -------------------------------
+
+
+@pytest.mark.parametrize(("stream_type", "offset"), [(1, 1), (2, 3), (3, 2), (4, 2)])
+def test_audio_pid_follows_the_stream_type(stream_type: int, offset: int) -> None:
+    """A2: block 1's first byte is the stream type; the PID is the big-endian
+    u16 at offset 1 for type 1, offset 3 for type 2 and offset 2 for types 3
+    and 4."""
+    pid = 0x1234
+    entry = builders.audio_entry(stream_type=stream_type, pid=pid)
+    block1 = entry[1 : 1 + entry[0]]  # the builder's own placement, checked
+    assert block1[0] == stream_type
+    assert block1[offset : offset + 2] == struct.pack(">H", pid)
+    item = builders.play_item(streams=builders.stream_table(audio=[entry]))
+    title = parse_mpls(builders.mpls_file([item]), 850)
+    assert title.audio[0].pid == pid
+    assert title.audio[0].codec == "Dolby TrueHD"  # the rest of the entry lives on
+
+
+def test_audio_pid_defaults_to_zero() -> None:
+    """A2: with no stream type in block 1 there is no PID, and the title is
+    still kept."""
+    item = builders.play_item(streams=builders.stream_table(audio=[builders.audio_entry()]))
+    title = parse_mpls(builders.mpls_file([item]), 851)
+    assert title.audio[0].pid == 0
+    assert title.audio[0].language == "eng"
+
+
+def test_an_unknown_stream_type_keeps_the_title_with_pid_zero() -> None:
+    """A2: any stream type other than 1 to 4 has no PID; the title lives."""
+    entry = builders.audio_entry(stream_type=5, pid=0x1234)
+    item = builders.play_item(streams=builders.stream_table(audio=[entry]))
+    title = parse_mpls(builders.mpls_file([item]), 852)
+    assert title.audio[0].pid == 0
+    assert title.audio[0].codec == "Dolby TrueHD"
+
+
+def test_a_short_block_keeps_the_title_with_pid_zero() -> None:
+    """A2: a block too short for its stream type has no PID; the title lives."""
+    block1 = bytes([1, 0x12])  # type 1 needs two more bytes for the PID
+    payload = bytes([0x83, 3 << 4]) + builders.lang_bytes("eng")
+    entry = bytes([len(block1)]) + block1 + bytes([len(payload)]) + payload
+    item = builders.play_item(streams=builders.stream_table(audio=[entry]))
+    title = parse_mpls(builders.mpls_file([item]), 853)
+    assert title.audio[0].pid == 0
+    assert title.audio[0].codec == "Dolby TrueHD"
 
 
 def test_fm_ts_clip_type_is_accepted() -> None:

@@ -314,6 +314,32 @@ def test_load_disc_uses_auto_subtitles_when_they_are_on_by_default(
     assert p._m.properties["sid"] == "auto"
 
 
+def test_load_disc_menu_target_always_uses_auto_tracks(player: MpvPlayer) -> None:
+    """UPDATE2 A1: when playback started with bd://menu, mpv follows the
+    audio and subtitle choices made in the disc's own menu, but only while
+    aid and sid are both auto. Setting either to a number or to no turns
+    that off, so the menu target always gets auto — even though subtitles
+    are off by default."""
+    stub = player._m
+    stub.properties["pause"] = True
+    stub.properties["aid"] = 3
+    stub.properties["sid"] = 5
+    player.load_disc("E:", "menu")
+    assert stub.properties["pause"] == "no"
+    assert stub.properties["aid"] == "auto"
+    assert stub.properties["sid"] == "auto"  # not "no": the menu keeps its choices
+
+
+def test_load_disc_other_targets_keep_the_b4_behaviour(player: MpvPlayer) -> None:
+    """UPDATE2 A1: only the menu target changes; the other targets keep the
+    B4 resets (sid no unless subtitles are on by default)."""
+    player.load_disc("E:", "longest")
+    assert player._m.properties["aid"] == "auto"
+    assert player._m.properties["sid"] == "no"
+    player.load_disc("E:", "mpls/00800")
+    assert player._m.properties["sid"] == "no"
+
+
 # --- end-file and file-loaded events ---------------------------------------
 
 

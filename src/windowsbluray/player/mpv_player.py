@@ -356,9 +356,15 @@ class MpvPlayer(PlayerBase):
         # FIXES B4: mpv keeps pause and the track choice between files, so
         # reset them before every loadfile. Mute is deliberately not reset:
         # mpv stays muted, and the icon must keep showing that.
+        # UPDATE2 A1: for the target "menu", aid and sid must both stay
+        # auto, or mpv stops following the audio and subtitle choices made
+        # in the disc's own menu. The other targets keep the B4 behaviour.
         self._set_property("pause", "no")
         self._set_property("aid", "auto")
-        self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
+        if target == "menu":
+            self._set_property("sid", "auto")
+        else:
+            self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
         options = {"start": f"{start:.3f}"} if start > 0 else {}
         try:
             self._m.loadfile(f"bd://{target}", "replace", **options)

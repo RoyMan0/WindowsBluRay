@@ -22,7 +22,7 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 - [x] Phase 14, fixes D
 - [x] Phase 15, fixes E
 - [x] Phase 16, fixes final check
-- [ ] Phase 17, update A
+- [x] Phase 17, update A
 - [ ] Phase 18, update B
 - [ ] Phase 19, update C
 - [ ] Phase 20, update D
@@ -31,6 +31,64 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 ## Decisions
 
+- Phase 17 plan, decided up front: `UPDATE2.md` Part A items A1 to A6 only,
+  each with a failing test first, then the fix, then the box in `UPDATE2.md`
+  is ticked. A1: `MpvPlayer.load_disc` sets `aid=auto` and `sid=auto` for the
+  target `menu` (other targets keep the B4 behaviour), and `MainWindow`
+  remembers the playback target and never chooses a subtitle or audio track
+  automatically while it is `menu`; user choices in the popups or with keys
+  still apply. A2: `AudioStream` gains `pid: int = 0`; `_parse_stream_entry`
+  reads stream-entry block 1 instead of skipping it — its first byte is the
+  stream type, and the PID is the `u16` at offset 1 (type 1), offset 3
+  (type 2) or offset 2 (types 3 and 4); any other type or a too-short block
+  gives PID 0 and the title is kept. The offsets are read inside the block 1
+  data, because its first byte is already the type. `tests/builders.py` gains
+  `stream_type`/`pid` parameters on `audio_entry`. A3: a new pure module
+  `player/audio_choice.py` holds `better_audio_track(tracks, streams)`;
+  `MainWindow` calls it from `_on_tracks_changed` and `_on_editions_changed`
+  (keeping `self._last_tracks`), never for the target `menu`, never for an
+  ISO (no parsed titles), never after a user audio choice, at most once per
+  playback, and logs the choice with language, codec and channels. A4: a
+  `Toast` overlay in `overlay.py` (top centre, 2 s, no focus,
+  `WA_TransparentForMouseEvents`), shown by `VideoPage` when a key or a popup
+  changes an audio or subtitle track, with the same numbered label the popup
+  shows (A5). A5: a pure `track_labels(tracks, kind)` numbers duplicate row
+  texts from the second one on (`English`, `English (2)`) for both popups and
+  the toast. A6: the brightness slider moves from `TrackPopup` to
+  `MorePopup.refresh(..., brightness)`, between the Quality rows and
+  "Playback info", under a "Subtitle brightness (HDR)" header;
+  `TrackPopup` loses `brightness_changed` and the `brightness` argument; the
+  slider row is built exactly like a `MenuRow` (same role, margins and minimum
+  height) so it keeps the popup background — the darker box the owner saw came
+  from the plain row not picking up the transparent-row rule. The 1 s debounced
+  save is unchanged. `tools/screenshots.py`, `docs/WINDOWS_TESTING.md` and
+  `README.md` are updated, and the tests that look for the slider in the
+  subtitle popup are moved to the more popup.
+- Phase 17 implementation notes, recorded as the work landed. A2: the PID
+  offsets are read inside block 1's *data* (its first byte is the stream
+  type), so type 1 reads the `u16` at data[1:3], type 2 at data[3:5] and
+  types 3/4 at data[2:4]; `_stream_pid` returns 0 for any other type or a
+  block too short for its type, and the title is always kept. A3: the
+  integration in `MainWindow` keeps `self._last_tracks` on every track list,
+  resets `_audio_choice_done`/`_user_chosen_audio` in `_play`, and calls
+  `_maybe_choose_audio` from both `_on_tracks_changed` and
+  `_on_editions_changed`; the automatic subtitle choice is skipped while the
+  target is `menu`. The user's audio choice now goes through
+  `_on_audio_selected`, which marks the choice and still applies it. A4: the
+  toast is hidden again by `start_playback`, so a toast from an earlier
+  playback never lingers into a new one; the placement test checks the exact
+  top-centre geometry below the top bar. A6: `MorePopup.refresh` takes the
+  brightness as a third argument and the slider row is built exactly like a
+  `MenuRow` (role `row`, margins 12,6,12,6, minimum height 36) so it picks
+  up the transparent-row rule; the value is set before `valueChanged` is
+  connected, so rebuilding the popup on every open never emits a spurious
+  brightness change (a test covers it). The taller more popup still passes
+  the 800x500 geometry checks — placement caps the height and the scroll area
+  takes over. `main_window.py` grew to about 750 lines and `video_page.py`
+  to about 640, past the 350 guideline for the reasons already recorded in
+  Phases 3, 5 and 6; `track_menu.py` stayed near 560 and `mpv_player.py`
+  near 575. The new pure modules are small: `audio_choice.py` about 110
+  lines.
 - Phase 16 plan, decided up front: `FIXES.md` section Finish only — re-run
   `tools/screenshots.py`, update this file, and confirm `tools/check.py`
   passes — plus `PLAN.md`'s requirement to confirm that every ticked
@@ -776,6 +834,31 @@ from this session — its rules make the repository read-only and hand the
 commit to the runner; the working tree holds only the Phase 16 documentation
 changes and nothing has been pushed.
 
+Phase 17, update A, is complete: `.venv/bin/python tools/check.py` passes
+with 812 tests. Every item got a failing test first: A1 the `menu` target
+always loads with `aid=auto` and `sid=auto`, so the disc's own menu subtitle
+choices are followed, and `MainWindow` never picks an audio or subtitle track
+by itself while the menu drives the playback — a choice the user makes in
+the popups or with a key still applies; A2 `AudioStream` carries the stream
+PID parsed from block 1 by stream type (1 at offset 1, 2 at offset 3, 3 and
+4 at offset 2; anything else or a short block gives PID 0 and keeps the
+title); A3 the pure `better_audio_track` moves playback off a mono or stereo
+main track onto the first multichannel track of the same language in disc
+order — an old mono film with a stereo commentary stays on mono — and
+`MainWindow` runs it once per playback, never for the menu target, never
+for an ISO, never after a user audio choice, and logs the choice with
+language, codec and channels; A4 a `Toast` overlay shows what a key or a
+popup just changed ("Audio: English · Dolby TrueHD · 7.1", "Subtitles: Off")
+for two seconds at the top centre, without focus and with clicks passing
+through; A5 equal rows are numbered from the second one on ("English",
+"English (2)") in both popups and the toast; A6 the brightness slider moved
+from the subtitle popup to the More popup under a "Subtitle brightness
+(HDR)" header, built exactly like a `MenuRow` so it keeps the popup's
+background, with the 1 s debounced save unchanged. The real behaviour behind
+A1 to A4 (the menu's track choices, the block 1 PID layout on real discs,
+the `src-id`/`pid` match, the toast rendering) still needs a Windows check;
+everything here runs against stubs and the offscreen platform.
+
 ## Known issues
 
 - The exact shape of mpv's track-list entries is partly unconfirmed: whether
@@ -824,6 +907,19 @@ changes and nothing has been pushed.
   because python-mpv's `m[name]` reads options, not properties. The same
   mistake made `video_rect()` always empty, so the mouse did not work in disc
   menus. Both now use real properties, and the test stub refuses `m[name]`.
+
+- After Phase 17: the automatic audio choice (A3) assumes mpv's track-list
+  entries carry a `src-id` equal to the Blu-ray stream PID parsed from the
+  MPLS. That is unconfirmed against real playback: if the real entries do not
+  carry it, the match never fires and playback simply stays on its current
+  track — fail-safe, but the commentary-track problem would remain. Needs a
+  check against a real disc with a descriptive or commentary track.
+
+- After Phase 17: the A6 "darker box" fix is structural — the brightness row
+  is now built exactly like a `MenuRow`, so it picks up the transparent-row
+  stylesheet rule. The offscreen platform cannot prove the Windows rendering;
+  the owner should confirm the row shows the popup background on the real
+  machine.
 
 ## Needs Windows check
 
@@ -933,3 +1029,10 @@ changes and nothing has been pushed.
   versions, the test matrix on both runners, the artifact upload/download
   and the release attachment with its SHA-256. Nothing in this repository
   has run on GitHub Actions yet.
+- The Phase 17 items on a real machine: that the `menu` target really keeps
+  the disc menu's audio and subtitle choices while `aid`/`sid` are both
+  `auto` (A1); that stream-entry block 1 on real MPLS files puts the PID at
+  the offsets A2 reads, and that mpv's audio track `src-id` equals that PID
+  (A2/A3); that the toast renders over the mpv surface without stealing
+  focus and lets clicks through (A4); and that the More popup's brightness
+  row shows the popup's background on Windows (A6).

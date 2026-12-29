@@ -39,7 +39,7 @@ choose **More info** → **Run anyway**.
 - HDR10 output on HDR displays; tone mapping for HDR and Dolby Vision on SDR
   displays.
 - Audio, subtitle and chapter switching, deinterlacing, audio passthrough and
-  subtitle brightness.
+  a subtitle brightness slider (HDR) in the More popup.
 - The playback position, remembered per disc.
 - Failures explained in plain language, with a "Copy details" button.
 

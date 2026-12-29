@@ -9,6 +9,7 @@ screen's intents, keys, error screen and resume saving work end to end.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,7 @@ from PySide6.QtGui import QKeyEvent
 from pytestqt.qtbot import QtBot
 
 from windowsbluray import paths, winapi
-from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
+from windowsbluray.disc.models import AudioStream, DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player.base import Edition
 from windowsbluray.player.fake_player import FakePlayer
 from windowsbluray.resume import ResumeStore
@@ -127,6 +128,25 @@ def make_title(playlist: int = 801) -> Title:
         angles=1,
         video=(),
         audio=(),
+        subtitles=(),
+    )
+
+
+def make_audio_title(playlist: int = 801) -> Title:
+    """A parsed title with audio streams: a mono track, a stereo commentary
+    and a 5.1 main track (UPDATE2 A3)."""
+    return Title(
+        playlist=playlist,
+        duration=6000.0,
+        clips=(),
+        chapters=(),
+        angles=1,
+        video=(),
+        audio=(
+            AudioStream(codec="Dolby Digital", channels="Mono", language="eng", pid=0x1011),
+            AudioStream(codec="Dolby Digital", channels="Stereo", language="eng", pid=0x1012),
+            AudioStream(codec="Dolby TrueHD", channels="Surround", language="eng", pid=0x1013),
+        ),
         subtitles=(),
     )
 
@@ -757,6 +777,161 @@ def test_subtitles_wait_for_a_track_list(qtbot: QtBot, tmp_path: Path) -> None:
     assert win._subs_applied is True
 
 
+# --- UPDATE2 A3: no descriptive or commentary track --------------------------
+
+AUDIO_TRACKS_A3 = [
+    {"id": 1, "type": "audio", "lang": "eng", "src-id": 0x1011, "selected": True, "codec": "dts"},
+    {"id": 2, "type": "audio", "lang": "eng", "src-id": 0x1012, "codec": "ac3"},
+    {
+        "id": 3,
+        "type": "audio",
+        "lang": "eng",
+        "src-id": 0x1013,
+        "codec": "truehd",
+        "demux-channel-count": 6,
+    },
+]
+
+
+def test_audio_choice_switches_to_the_multichannel_track(qtbot: QtBot, tmp_path: Path) -> None:
+    """A3: the selected track is mono, so the first multichannel track of the
+    same language in disc order takes over."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert player.calls[-1] == ("set_audio", (3,))
+    assert win._audio_choice_done is True
+
+
+def test_audio_choice_waits_for_the_playlist(qtbot: QtBot, tmp_path: Path) -> None:
+    """A3: it runs until the playing title is known and a track is selected."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)  # no playlist yet
+    assert not any(call[0] == "set_audio" for call in player.calls)
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert player.calls[-1] == ("set_audio", (3,))
+
+
+def test_audio_choice_runs_on_edition_change(qtbot: QtBot, tmp_path: Path) -> None:
+    """A3: the playlist may only become known with the edition list, so the
+    choice also runs when the editions change."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)  # no playlist yet
+    assert not any(call[0] == "set_audio" for call in player.calls)
+    player.state["playlist"] = 801
+    player.editions_changed.emit(
+        [
+            Edition(
+                index=0,
+                label="title: 1 (00:20:00) (00801.mpls)",
+                name="title: 1",
+                playlist=801,
+                duration=1200.0,
+            )
+        ]
+    )
+    assert player.calls[-1] == ("set_audio", (3,))
+
+
+def test_audio_choice_runs_once_per_playback(qtbot: QtBot, tmp_path: Path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert sum(1 for call in player.calls if call[0] == "set_audio") == 1
+
+
+def test_audio_choice_is_logged(
+    qtbot: QtBot, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A3: the choice is logged with the language, codec and channels."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.state["playlist"] = 801
+    with caplog.at_level(logging.INFO, logger="windowsbluray.ui.main_window"):
+        player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert any(
+        "audio choice" in record.getMessage()
+        and "eng" in record.getMessage()
+        and "Dolby TrueHD" in record.getMessage()
+        and "5.1" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_audio_choice_never_runs_for_the_menu_target(qtbot: QtBot, tmp_path: Path) -> None:
+    """A1: while the disc menu drives the playback, no audio or subtitle
+    track is chosen automatically — but a user choice still applies."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    win._settings.subtitles_on = True
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_menu()
+    assert player.loaded == ("/disc", "menu", 0.0)
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3 + [{"id": 4, "type": "sub", "lang": "en"}])
+    assert not any(call[0] in ("set_audio", "set_subtitle") for call in player.calls)
+    win._video.audio_selected.emit(2)  # the user picks a track in our popup
+    assert player.calls[-1] == ("set_audio", (2,))
+
+
+def test_audio_choice_never_runs_for_an_iso(qtbot: QtBot, tmp_path: Path) -> None:
+    """A3: an ISO disc has no parsed titles, so nothing is chosen."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_iso())
+    win._on_play()
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert not any(call[0] == "set_audio" for call in player.calls)
+
+
+def test_audio_choice_never_runs_after_a_user_choice(qtbot: QtBot, tmp_path: Path) -> None:
+    """A1/A3: a track the user picked always applies, and once picked, the
+    automatic choice never runs again for this playback."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(make_audio_title(),)))
+    win._on_play()
+    player.state["playlist"] = 801
+    win._video.audio_selected.emit(2)  # the user picks the commentary
+    assert player.calls[-1] == ("set_audio", (2,))
+    assert win._user_chosen_audio is True
+    player.tracks_changed.emit(AUDIO_TRACKS_A3)
+    assert sum(1 for call in player.calls if call[0] == "set_audio") == 1
+
+
+def test_audio_choice_keeps_a_mono_film_on_its_mono_track(qtbot: QtBot, tmp_path: Path) -> None:
+    """A3: a stereo commentary is not multichannel, so an old mono film
+    stays on its mono track."""
+    title = Title(
+        playlist=801,
+        duration=6000.0,
+        clips=(),
+        chapters=(),
+        angles=1,
+        video=(),
+        audio=(
+            AudioStream(codec="Dolby Digital", channels="Mono", language="eng", pid=0x1011),
+            AudioStream(codec="Dolby Digital", channels="Stereo", language="eng", pid=0x1012),
+        ),
+        subtitles=(),
+    )
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_disc(titles=(title,)))
+    win._on_play()
+    player.state["playlist"] = 801
+    player.tracks_changed.emit(AUDIO_TRACKS_A3[:2])
+    assert not any(call[0] == "set_audio" for call in player.calls)
+
+
 def test_start_with_menu_plays_the_menu(qtbot: QtBot, tmp_path: Path) -> None:
     win, player, mon = make_window(qtbot, tmp_path)
     win._settings.start_with_menu = True
@@ -998,13 +1173,13 @@ def test_volume_keys_update_the_stored_value(
 def test_subtitle_brightness_is_stored_and_saved(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """B10: the brightness slider in the subtitle popup updates ``Settings``
+    """B10, A6: the brightness slider in the More popup updates ``Settings``
     and saves 1 s after the last change."""
     saves: list[int] = []
     monkeypatch.setattr(main_window, "save_settings", lambda _s: saves.append(1))
     win, player, _ = make_window(qtbot, tmp_path)
-    popup = win._video.subtitle_popup
-    popup.set_subtitles([{"id": 4, "type": "sub", "lang": "en"}], 4, 150)
+    popup = win._video.more_popup
+    popup.refresh("auto", "auto", 150)
     assert popup.brightness_slider is not None
     popup.brightness_slider.setValue(300)
     popup.brightness_slider.setValue(400)

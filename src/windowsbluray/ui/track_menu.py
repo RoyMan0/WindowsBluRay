@@ -2,8 +2,9 @@
 
 Audio and subtitle popups show one row per track, such as
 ``English · Dolby TrueHD · 7.1``, with a check mark on the current one.
-Subtitles start with "Off" and end with the brightness slider. The label
-helpers are pure, so the row format is tested without any widgets.
+Subtitles start with "Off". The subtitle brightness slider lives in the
+"more" popup (UPDATE2 A6). The label helpers are pure, so the row format
+is tested without any widgets.
 """
 
 from __future__ import annotations
@@ -246,6 +247,30 @@ def next_track_id(tracks: list, kind: str, current: int | None) -> int | None:
     return ids[0]
 
 
+def track_labels(tracks: list, kind: str) -> list[tuple[int, str]]:
+    """Row labels for the entries of one kind, with duplicates numbered.
+
+    UPDATE2 A5: a real disc listed "English" twice in the subtitle popup.
+    When several rows would have the same text, the second one on and later
+    get a number: ``English``, ``English (2)``, ``English (3)``. Returns
+    ``(track id, label)`` pairs in the list order; entries of the other
+    kind and entries without a usable id are left out.
+    """
+    pairs: list[tuple[int, str]] = []
+    counts: dict[str, int] = {}
+    for entry in tracks:
+        if not isinstance(entry, dict) or entry.get("type") != kind:
+            continue
+        track_id = entry.get("id")
+        if not isinstance(track_id, int) or isinstance(track_id, bool):
+            continue
+        base = track_label(entry, kind)
+        count = counts.get(base, 0) + 1
+        counts[base] = count
+        pairs.append((track_id, base if count == 1 else f"{base} ({count})"))
+    return pairs
+
+
 def chapter_times(entries: list) -> tuple[list[float], list[str]]:
     """Times and titles from mpv's ``chapter-list``, read defensively."""
     times: list[float] = []
@@ -386,88 +411,31 @@ class _PopupBase(OverlayWindow):
 class TrackPopup(_PopupBase):
     """Audio or subtitle track rows (section 8.5).
 
-    ``track_selected`` carries the mpv track id, or ``None`` for the subtitle
-    "Off" row. The subtitle popup ends with the brightness slider, labelled
-    "HDR brightness", spanning 50 to 1000 nits.
+    ``track_selected`` carries the mpv track id, or ``None`` for the
+    subtitle "Off" row. UPDATE2 A6 moved the brightness slider to the
+    ``MorePopup``; this popup has no brightness API at all.
     """
 
     track_selected = Signal(object)
-    brightness_changed = Signal(int)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._brightness_blocked = False
-        self._value_label: QLabel | None = None
-        self._brightness_slider: QSlider | None = None
-
-    @property
-    def brightness_slider(self) -> QSlider | None:
-        """The HDR brightness slider, or None in the audio popup."""
-        return self._brightness_slider
 
     def set_audio(self, tracks: list, current: int | None) -> None:
-        self._build(tracks, current, kind="audio", with_off=False, brightness=None)
+        self._build(tracks, current, kind="audio", with_off=False)
 
-    def set_subtitles(self, tracks: list, current: int | None, brightness: int) -> None:
-        self._build(tracks, current, kind="sub", with_off=True, brightness=brightness)
+    def set_subtitles(self, tracks: list, current: int | None) -> None:
+        self._build(tracks, current, kind="sub", with_off=True)
 
-    def _build(
-        self,
-        tracks: list,
-        current: int | None,
-        kind: str,
-        with_off: bool,
-        brightness: int | None,
-    ) -> None:
+    def _build(self, tracks: list, current: int | None, kind: str, with_off: bool) -> None:
         self.clear_rows()
         if with_off:
             self.add_row("Off", lambda: self.track_selected.emit(None), checked=current is None)
-        for entry in tracks:
-            if not isinstance(entry, dict) or entry.get("type") != kind:
-                continue
-            track_id = entry.get("id")
-            if not isinstance(track_id, int) or isinstance(track_id, bool):
-                continue
+        # UPDATE2 A5: the labels come from track_labels, so equal rows are
+        # numbered (English, English (2)) and the ids still match.
+        for track_id, label in track_labels(tracks, kind):
             self.add_row(
-                track_label(entry, kind),
+                label,
                 lambda tid=track_id: self.track_selected.emit(tid),
                 checked=track_id == current,
             )
-        if brightness is not None:
-            self._add_brightness(brightness)
-
-    def _add_brightness(self, nits: int) -> None:
-        row = QWidget()
-        row.setProperty("role", "row")
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(theme.SPACING)
-        label = QLabel("HDR brightness")
-        label.setProperty("role", "secondary")
-        layout.addWidget(label)
-        slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(MIN_BRIGHTNESS_NITS, MAX_BRIGHTNESS_NITS)
-        slider.setValue(max(MIN_BRIGHTNESS_NITS, min(MAX_BRIGHTNESS_NITS, int(nits))))
-        no_focus(slider)
-        self._brightness_slider = slider
-        self._value_label = QLabel()
-        self._value_label.setProperty("role", "secondary")
-        self._value_label.setFixedWidth(40)
-        self._value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self._update_value_label(slider.value())
-        slider.valueChanged.connect(self._on_brightness)
-        slider.valueChanged.connect(self._update_value_label)
-        layout.addWidget(slider, 1)
-        layout.addWidget(self._value_label)
-        self._layout.addWidget(row)
-
-    def _on_brightness(self, nits: int) -> None:
-        if not self._brightness_blocked:
-            self.brightness_changed.emit(int(nits))
-
-    def _update_value_label(self, nits: int) -> None:
-        if self._value_label is not None:
-            self._value_label.setText(str(int(nits)))
 
 
 class ChapterPopup(_PopupBase):
@@ -486,7 +454,7 @@ class ChapterPopup(_PopupBase):
 
 class MorePopup(_PopupBase):
     """The "more" popup (section 8.5): disc menu, titles, deinterlace, quality,
-    playback info and settings."""
+    subtitle brightness, playback info and settings."""
 
     menu_requested = Signal()
     titles_requested = Signal()
@@ -494,13 +462,24 @@ class MorePopup(_PopupBase):
     quality_selected = Signal(str)
     playback_info_requested = Signal()
     settings_requested = Signal()
+    brightness_changed = Signal(int)  # UPDATE2 A6: from the subtitle popup
 
     DEINTERLACE = (("auto", "Auto"), ("yes", "On"), ("no", "Off"))
     QUALITY = (("auto", "Auto"), ("quality", "Quality"), ("performance", "Performance"))
 
-    def refresh(self, deinterlace: str, quality: str) -> None:
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._brightness_slider: QSlider | None = None
+
+    @property
+    def brightness_slider(self) -> QSlider | None:
+        """The subtitle brightness slider, or None before the first refresh."""
+        return self._brightness_slider
+
+    def refresh(self, deinterlace: str, quality: str, brightness: int) -> None:
         """Rebuild the rows, with check marks on the current values."""
         self.clear_rows()
+        self._brightness_slider = None
         self.add_row("Disc menu", self.menu_requested.emit)
         self.add_row("All titles", self.titles_requested.emit)
         self.add_header("Deinterlace")
@@ -519,5 +498,38 @@ class MorePopup(_PopupBase):
                 checked=value == quality,
                 level=1,
             )
+        # UPDATE2 A6: the brightness slider moved here from the subtitle
+        # popup, under a header that says what it really changes.
+        self.add_header("Subtitle brightness (HDR)")
+        self._add_brightness(brightness)
         self.add_row("Playback info", self.playback_info_requested.emit)
         self.add_row("Settings", self.settings_requested.emit)
+
+    def _add_brightness(self, nits: int) -> None:
+        """The slider row, built exactly like a ``MenuRow`` — same role,
+        margins and minimum height — so it keeps the popup's background
+        instead of showing a darker box around the slider."""
+        row = QWidget()
+        row.setProperty("role", "row")
+        row.setMouseTracking(True)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(theme.SPACING)
+        slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setRange(MIN_BRIGHTNESS_NITS, MAX_BRIGHTNESS_NITS)
+        # The value is set before the connections: rebuilding the popup must
+        # not fire a brightness change for the stored value.
+        slider.setValue(max(MIN_BRIGHTNESS_NITS, min(MAX_BRIGHTNESS_NITS, int(nits))))
+        no_focus(slider)
+        self._brightness_slider = slider
+        value_label = QLabel()
+        value_label.setProperty("role", "secondary")
+        value_label.setFixedWidth(40)
+        value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        value_label.setText(str(slider.value()))
+        slider.valueChanged.connect(self.brightness_changed.emit)
+        slider.valueChanged.connect(lambda value: value_label.setText(str(int(value))))
+        row.setMinimumHeight(theme.CONTROL_MIN_HEIGHT)
+        layout.addWidget(slider, 1)
+        layout.addWidget(value_label)
+        self._layout.addWidget(row)

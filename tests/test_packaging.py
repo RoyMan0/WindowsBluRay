@@ -214,5 +214,5 @@ def test_windows_testing_covers_every_plan_scenario() -> None:
     for scenario in scenarios:
         assert scenario in text, scenario
     assert "125" in text and "150" in text  # the three scalings
-    assert "Win+Alt+B" in text and "HDR brightness" in text
+    assert "Win+Alt+B" in text and "Subtitle brightness (HDR)" in text
     assert text.count("- [ ]") >= 20  # checkboxes with expected results

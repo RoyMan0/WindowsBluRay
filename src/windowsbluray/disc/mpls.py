@@ -71,9 +71,28 @@ def _clean_language(raw: bytes) -> str:
     return raw.decode("ascii", errors="replace").replace("\x00", "").strip()
 
 
+# UPDATE2 A2: where the PID sits in a stream entry's block 1, by stream type.
+_PID_OFFSETS = {1: 1, 2: 3, 3: 2, 4: 2}
+
+
+def _stream_pid(block1: bytes) -> int:
+    """The PID from a stream entry's block 1 (UPDATE2 A2).
+
+    The first byte is the stream type: type 1 carries the PID at offset 1,
+    type 2 at offset 3 and types 3 and 4 at offset 2. Any other type, or a
+    block too short for its type, has no PID.
+    """
+    if not block1:
+        return 0
+    offset = _PID_OFFSETS.get(block1[0])
+    if offset is None or len(block1) < offset + 2:
+        return 0
+    return (block1[offset] << 8) | block1[offset + 1]
+
+
 def _parse_stream_entry(reader: BitReader) -> VideoStream | AudioStream | SubtitleStream | None:
     """Parse one stream entry: two length-prefixed blocks, coding type first."""
-    reader.skip(reader.u8())  # block 1, skipped: u8() consumed the length byte
+    block1 = reader.take(reader.u8())  # block 1: the stream type and the PID (A2)
     block2 = reader.take(reader.u8())
     if not block2:
         return None
@@ -94,7 +113,10 @@ def _parse_stream_entry(reader: BitReader) -> VideoStream | AudioStream | Subtit
         channels = (block2[1] >> 4) if len(block2) > 1 else 0
         language = _clean_language(block2[2:5]) if len(block2) >= 5 else ""
         return AudioStream(
-            codec=AUDIO_CODECS[coding], channels=CHANNELS.get(channels, ""), language=language
+            codec=AUDIO_CODECS[coding],
+            channels=CHANNELS.get(channels, ""),
+            language=language,
+            pid=_stream_pid(block1),
         )
     if coding in (0x90, 0x91):  # PG, IG: bytes 1-3 are the language
         language = _clean_language(block2[1:4]) if len(block2) >= 4 else ""
