@@ -43,6 +43,31 @@ PREPARING_MESSAGE = "Getting the disc ready..."
 PREPARED_MESSAGE = "Ready to play"
 
 
+class _SteadyLine(QLabel):
+    """A one-line label with the same height for every text, also when empty.
+
+    Qt measures an empty label by the line spacing of the font and a filled
+    one by its text; with some fonts these differ by a pixel (UPDATE3 B8).
+    """
+
+    def __init__(self, texts: tuple[str, ...]) -> None:
+        super().__init__()
+        self._texts = texts
+
+    def _steady(self, hint: QSize) -> QSize:
+        metrics = self.fontMetrics()
+        heights = [metrics.lineSpacing(), metrics.height()]
+        heights.extend(metrics.size(0, text).height() for text in self._texts)
+        margins = self.contentsMargins()
+        return QSize(hint.width(), max(heights) + margins.top() + margins.bottom())
+
+    def sizeHint(self) -> QSize:
+        return self._steady(super().sizeHint())
+
+    def minimumSizeHint(self) -> QSize:
+        return self._steady(super().minimumSizeHint())
+
+
 class HomePage(QWidget):
     """The disc-picker home screen. Emits intent signals; holds no player."""
 
@@ -177,7 +202,7 @@ class HomePage(QWidget):
 
         # UPDATE3 B8: the preparation line sits below the buttons. It is
         # never hidden, so it keeps its height when empty and nothing jumps.
-        self._prepared_line = QLabel()
+        self._prepared_line = _SteadyLine((PREPARING_MESSAGE, PREPARED_MESSAGE))
         self._prepared_line.setProperty("role", "secondary")
         glayout.addWidget(self._prepared_line)
 

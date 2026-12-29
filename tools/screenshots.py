@@ -27,6 +27,9 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+# The tool also runs where the package is not installed, such as in CI.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 from windowsbluray import paths
 from windowsbluray.disc.models import (
     AudioStream,
@@ -485,7 +488,9 @@ def main(argv: list[str] | None = None) -> int:
             if subprocess.run(command).returncode != 0:
                 failed = True
         return 1 if failed else 0
-    with tempfile.TemporaryDirectory(prefix="windowsbluray-screenshots-") as data_dir:
+    with tempfile.TemporaryDirectory(
+        prefix="windowsbluray-screenshots-", ignore_cleanup_errors=True
+    ) as data_dir:
         os.environ[paths.DATA_DIR_ENV] = data_dir  # never touch the real data folder
         count = render_scale(scale, out_dir)
     print(f"{count} screenshots written")

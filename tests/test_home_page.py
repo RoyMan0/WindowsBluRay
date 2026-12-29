@@ -11,7 +11,7 @@ from collections.abc import Iterator
 
 import pytest
 from PySide6.QtCore import QPoint, QSize
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 from pytestqt.qtbot import QtBot
 
 from windowsbluray.disc.models import (
@@ -595,3 +595,25 @@ def test_the_prepared_line_keeps_its_height_when_empty(qtbot: QtBot, themed: Non
     QApplication.processEvents()
     assert home._prepared_line.isVisible()
     assert home._prepared_line.height() == height  # nothing jumps
+
+
+@pytest.mark.parametrize("shift", [-2, 0, 3])
+def test_the_prepared_line_height_does_not_depend_on_the_font(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, shift: int
+) -> None:
+    """Qt measures an empty label by the line spacing and a filled one by its
+    text. With Windows fonts these differ by a pixel, so force a difference."""
+    original = QLabel.sizeHint
+
+    def size_hint(self: QLabel) -> QSize:
+        hint = original(self)
+        return hint if self.text() else QSize(hint.width(), hint.height() + shift)
+
+    monkeypatch.setattr(QLabel, "sizeHint", size_hint)
+    home = make_home(qtbot)
+    heights = set()
+    for state in ("", "opening", "ready", ""):
+        home.set_prepared(state)
+        heights.add(home._prepared_line.sizeHint().height())
+        heights.add(home._prepared_line.minimumSizeHint().height())
+    assert len(heights) == 1
