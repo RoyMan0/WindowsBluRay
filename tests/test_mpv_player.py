@@ -342,6 +342,20 @@ def test_load_disc_menu_target_always_uses_auto_tracks(player: MpvPlayer) -> Non
     assert stub.properties["sid"] == "auto"  # not "no": the menu keeps its choices
 
 
+@pytest.mark.parametrize("method", ["load_disc", "prepare_disc"])
+def test_only_a_menu_is_kept_open_at_its_end(player: MpvPlayer, method: str) -> None:
+    """0.2.1: a Java menu may pause longer than mpv waits, and mpv would close
+    it. A movie must still end by itself."""
+    getattr(player, method)("E:", "menu")
+    assert player._m.loaded[-1][-1] == {"keep_open": "yes", "keep_open_pause": "no"}
+
+
+@pytest.mark.parametrize("method", ["load_disc", "prepare_disc"])
+def test_a_movie_is_not_kept_open(player: MpvPlayer, method: str) -> None:
+    getattr(player, method)("E:", "longest")
+    assert player._m.loaded[-1][-1] == {}
+
+
 def test_load_disc_other_targets_keep_the_b4_behaviour(
     player: MpvPlayer, qapp: QApplication
 ) -> None:

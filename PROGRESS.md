@@ -1337,14 +1337,17 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
 
 - 0.2.1: Back keeps a disc menu open, as it already did for a movie (this
   replaces the UPDATE3 B6 rule that a menu playback is stopped). A tester
-  could not get back to a Java menu after Back. Closing the menu ends the
-  disc's Java program; a test with libbluray 1.5.2 on Linux showed that when
-  that shutdown is cut short by an error, every later Java menu fails until
-  the app restarts ("Title Context already destroyed"). That this is what
-  happened on the tester's PC is not proven: the log of that session is
-  missing. The UPDATE3 rule that a Java menu is never *prepared* stays: a
-  kept menu was started by the user. Start over, All titles and a disc
-  change still close the menu, so a later Disc menu is a second start.
+  could not get back to a Java menu after Back. The UPDATE3 rule that a Java
+  menu is never *prepared* stays: a kept menu was started by the user.
+- 0.2.1: a `bd://menu` file is loaded with `keep-open=yes` and
+  `keep-open-pause=no`. The tester's log showed the real cause: the disc's
+  menu program waits about 1.01 s between two intro clips, and mpv reports
+  the end of the file after about 0.95 s ("Navigation stopped, EOF"). The
+  first opening survived that by luck, the next two were closed. An earlier
+  theory (libbluray's Java shutdown failing) is ruled out for this case:
+  Java started every time. With keep-open mpv goes on reading at the end, so
+  the disc can continue (read in mpv's source, `disc_nav_update`). The cost:
+  a menu whose program really stops stays on its last picture until Back.
 
 ## Done
 
@@ -2142,4 +2145,4 @@ entry. The commit belongs to the runner.
   real Windows version only on Windows.
 - 0.2.1 on a real machine: Back from a Java menu, and from a movie started
   in it, then Disc menu and Resume; and whether Disc menu still works after
-  Start over, which closes the disc's Java program.
+  Start over, which opens the menu again and so depends on keep-open.

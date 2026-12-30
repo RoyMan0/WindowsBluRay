@@ -594,8 +594,8 @@ class MainWindow(QMainWindow):
     def _can_park(self) -> bool:
         """UPDATE3 B6: whether the resting player keeps the disc open.
 
-        0.2.1: this includes a disc menu. Stopping it ends the disc's Java
-        program, and libbluray cannot always start one a second time.
+        0.2.1: this includes a disc menu, so Disc menu comes back at once
+        instead of opening the disc and its Java program again.
         """
         if self._disc is None or self._disc.kind is not SourceKind.DRIVE:
             return False

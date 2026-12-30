@@ -28,6 +28,15 @@ _BASE_FIXED: dict[str, str] = {
     "sub-auto": "no",
 }
 
+# Options for a ``bd://menu`` file only (0.2.1). Some discs' Java menus wait
+# about a second between two clips. mpv gives up a moment earlier, reports the
+# end of the file and closes the menu. With keep-open it goes on asking the
+# disc, so the menu continues. mpv drops per-file options when the file ends.
+MENU_FILE_OPTIONS: dict[str, str] = {
+    "keep_open": "yes",
+    "keep_open_pause": "no",
+}
+
 # Both presets set the same keys, so switching during playback leaves
 # nothing behind (section 6.3).
 _QUALITY: dict[str, str] = {

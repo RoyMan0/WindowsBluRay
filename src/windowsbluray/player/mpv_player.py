@@ -558,7 +558,11 @@ class MpvPlayer(PlayerBase):
         self._set_property("alang", self._settings.audio_language)
         self._set_property("slang", self._settings.subtitle_language)
         # A menu has no start position; only a takeover can carry one (0.2.1).
-        options = {"start": f"{start:.3f}"} if start > 0 and target != "menu" else {}
+        options: dict[str, str] = {}
+        if target == "menu":
+            options = dict(mpv_options.MENU_FILE_OPTIONS)
+        elif start > 0:
+            options = {"start": f"{start:.3f}"}
         self._played = True
         # UPDATE3 B1: every file remembers its session — device, target and
         # the settings B5 compares — so B2 and B6 can use it. It is set before
@@ -618,9 +622,10 @@ class MpvPlayer(PlayerBase):
         self._played = False
         # UPDATE3 B1: the session of this prepared disc.
         self._session = (device, target, self._settings_signature())
+        options = dict(mpv_options.MENU_FILE_OPTIONS) if target == "menu" else {}
         self._file_state = _FILE_OPENING
         try:
-            self._m.loadfile(f"bd://{target}", "replace")
+            self._m.loadfile(f"bd://{target}", "replace", **options)
         except Exception:
             # The file never opens; the preparing simply did not happen.
             log.warning("could not prepare bd://%s", target, exc_info=True)
