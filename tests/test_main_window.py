@@ -1995,6 +1995,20 @@ def test_disc_menu_goes_from_a_kept_movie_to_the_menu(
     assert win._menu_nav_timer.isActive()
 
 
+def test_disc_menu_leaves_a_kept_movie_with_a_popup(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.2.2: a popup over the paused movie looks like an active menu."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    win._on_menu()
+    win._go_home()
+    take_over_on_load(player, monkeypatch, active=True)
+    player.state["duration"] = 8961.9
+    win._on_menu()
+    assert ("menu_command", ("menu", None, None)) in player.calls
+
+
 def test_disc_menu_shows_a_kept_menu_as_it_was(
     qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

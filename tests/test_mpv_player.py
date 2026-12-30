@@ -1445,6 +1445,19 @@ def test_holds_menu_title_only_for_that_parked_movie(player: MpvPlayer) -> None:
     assert not player.holds_menu_title("E:", 800)  # playing, not parked
 
 
+def test_holds_menu_title_under_the_disc_popup(player: MpvPlayer) -> None:
+    """0.2.2: Back pauses the movie, and some discs then draw a popup. mpv
+    reports an active menu, but the movie is still the one that is kept."""
+    park_a_menu(player, active=False)
+    player._m.change("duration", 6730.4)  # 01:52:10
+    player._m.change("disc-menu-active", True)
+    player._m.change("current-edition", 1)
+    assert player.holds_menu_title("E:", 800)
+    assert not player.holds_menu_title("E:", 801)
+    player._m.change("duration", 41.8)  # the disc's own menu
+    assert not player.holds_menu_title("E:", 800)
+
+
 def test_a_fresh_menu_opening_never_gets_a_start(player: MpvPlayer) -> None:
     player.load_disc("E:", "menu", 495.0)
     assert "start" not in player._m.loaded[-1][-1]

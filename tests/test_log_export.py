@@ -275,6 +275,8 @@ def test_mmbd_location_reports_presence_only(
     (system / "System32" / "libmmbd64.dll").write_bytes(b"x")
     monkeypatch.setenv("SystemRoot", str(system))
     assert log_export.mmbd_location() == "in the Windows system folder"
+    (system / "System32" / "libmmbd64.dll").rename(system / "System32" / "libaacs.dll")
+    assert log_export.mmbd_location() == "in the Windows system folder as libaacs.dll"
 
 
 # --- D1: writing the ZIP ------------------------------------------------------

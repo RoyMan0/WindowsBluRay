@@ -27,6 +27,7 @@ from PySide6.QtCore import Qt, Signal
 from windowsbluray import errors, runtime, winapi
 from windowsbluray.player import options as mpv_options
 from windowsbluray.player.base import Edition, PlayerBase, initial_state
+from windowsbluray.resume import MIN_DURATION
 from windowsbluray.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -846,14 +847,24 @@ class MpvPlayer(PlayerBase):
     def holds_menu_title(self, device: str, playlist: int) -> bool:
         """0.2.1: see ``PlayerBase``. UI thread only."""
         session = self._session
-        return (
-            self._file_state == _FILE_OPEN
-            and self._prepared
-            and session is not None
-            and session[1] == "menu"
-            and self._take_over_reason(device, "menu") is None
-            and not self._state["menu_active"]
-            and self._ask_playlist() == playlist
+        if (
+            self._file_state != _FILE_OPEN
+            or not self._prepared
+            or session is None
+            or session[1] != "menu"
+            or self._take_over_reason(device, "menu") is not None
+        ):
+            return False
+        if not self._state["menu_active"]:
+            return self._ask_playlist() == playlist
+        # 0.2.2: some discs draw a popup over a paused movie. mpv then reports
+        # an active menu and no playlist, but the length is still the movie's.
+        length = float(self._state["duration"])
+        return length >= MIN_DURATION and any(
+            item.playlist == playlist
+            and item.duration is not None
+            and abs(item.duration - length) < 1.5
+            for item in self._editions
         )
 
     def _run_pending(self) -> None:

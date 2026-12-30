@@ -183,10 +183,15 @@ def mmbd_location() -> str:
         return "beside the exe"
     if (paths.libs_dir() / MMBD_LIBRARY).is_file():
         return "in the libs folder"
-    # libbluray looks in Windows' own system folder as well.
+    # libbluray looks in Windows' own system folder as well, and accepts the
+    # library under two other names (0.2.2).
     system_root = os.environ.get("SystemRoot", "").strip()
-    if system_root and (Path(system_root) / "System32" / MMBD_LIBRARY).is_file():
-        return "in the Windows system folder"
+    if system_root:
+        for name in (MMBD_LIBRARY, "libmmbd.dll", "libaacs.dll"):
+            if (Path(system_root) / "System32" / name).is_file():
+                if name == MMBD_LIBRARY:
+                    return "in the Windows system folder"
+                return f"in the Windows system folder as {name}"
     return "not found"
 
 

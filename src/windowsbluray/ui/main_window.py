@@ -54,7 +54,7 @@ from windowsbluray.disc.models import DiscInfo, MenuKind, SourceKind, Title
 from windowsbluray.player import options as mpv_options
 from windowsbluray.player.audio_choice import better_audio_track
 from windowsbluray.player.base import Edition, PlayerBase, is_disc_menu
-from windowsbluray.resume import ResumeStore
+from windowsbluray.resume import MIN_DURATION, ResumeStore
 from windowsbluray.settings import Settings
 from windowsbluray.settings import save as save_settings
 from windowsbluray.ui import keymap, stats, theme
@@ -684,10 +684,16 @@ class MainWindow(QMainWindow):
 
         0.2.1: a disc kept open by Back is taken over inside ``_play``, so
         its file is loaded at once. When it is in a movie that was started
-        from the menu, the menu still has to be asked for.
+        from the menu, the menu still has to be asked for. 0.2.2: a disc's
+        popup over the paused movie also counts as an active menu for mpv, so
+        the length decides: a menu is short.
         """
         self._play("menu", 0.0)
-        if self._file_loaded and not self._player.snapshot().get("menu_active"):
+        if not self._file_loaded:
+            return
+        state = self._player.snapshot()
+        in_movie = float(state.get("duration") or 0.0) >= MIN_DURATION
+        if in_movie or not state.get("menu_active"):
             self._return_to_menu()
 
     def _on_menu_nav_timeout(self) -> None:

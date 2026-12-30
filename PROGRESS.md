@@ -1349,6 +1349,13 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   the disc can continue (read in mpv's source, `disc_nav_update`). The cost:
   a menu whose program really stops stays on its last picture until Back.
 
+- 0.2.2: the tester's 0.2.1 log confirms on Windows that keep-open works: mpv
+  reported "Navigation stopped, EOF" on the third opening and the menu went
+  on. It also showed that a movie paused by Back can carry the disc's own
+  popup, for which mpv reports an active menu and the "Disc Menu" edition.
+  Disc menu then showed the movie, and Resume opened the disc again. The
+  length now tells a movie from a menu (10 minutes, as for resume).
+
 ## Done
 
 All ten phases are complete and `.venv/bin/python tools/check.py` passes:
@@ -2143,6 +2150,8 @@ entry. The commit belongs to the runner.
   the session lines (D5) really land in `app.log` at INFO on a real start —
   the tests run them against stubs, and `platform.platform()` reports the
   real Windows version only on Windows.
+- 0.2.2 on a real machine: a movie started from the disc menu, Back, then
+  Disc menu (must show the menu) and Resume (must not open the disc again).
 - 0.2.1 on a real machine: Back from a Java menu, and from a movie started
   in it, then Disc menu and Resume; and whether Disc menu still works after
   Start over, which opens the menu again and so depends on keep-open.
