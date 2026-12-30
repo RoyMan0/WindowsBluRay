@@ -101,6 +101,12 @@ class PlayerBase(QObject):
         is kept so the next press takes it over. Every other player
         simply stops."""
 
+    def holds_menu_title(self, device: str, playlist: int) -> bool:
+        """Whether ``park`` keeps this playlist open in a playback that was
+        started with the disc menu. ``load_disc(device, "menu", start)``
+        then continues it at ``start``."""
+        return False
+
     def stop(self) -> None:
         """Stop playback and unload the disc."""
 

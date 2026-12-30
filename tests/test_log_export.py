@@ -259,6 +259,7 @@ def test_mmbd_location_reports_presence_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(paths, "app_dir", lambda: tmp_path)
+    monkeypatch.delenv("SystemRoot", raising=False)
     assert log_export.mmbd_location() == "not found"
     beside = tmp_path / "libmmbd64.dll"
     beside.write_bytes(b"x")
@@ -268,6 +269,12 @@ def test_mmbd_location_reports_presence_only(
     in_libs.parent.mkdir(parents=True, exist_ok=True)
     in_libs.write_bytes(b"x")
     assert log_export.mmbd_location() == "in the libs folder"
+    in_libs.unlink()
+    system = tmp_path / "windows"
+    (system / "System32").mkdir(parents=True)
+    (system / "System32" / "libmmbd64.dll").write_bytes(b"x")
+    monkeypatch.setenv("SystemRoot", str(system))
+    assert log_export.mmbd_location() == "in the Windows system folder"
 
 
 # --- D1: writing the ZIP ------------------------------------------------------

@@ -557,7 +557,8 @@ class MpvPlayer(PlayerBase):
         # slang are set before every loadfile, here and in _begin_prepare.
         self._set_property("alang", self._settings.audio_language)
         self._set_property("slang", self._settings.subtitle_language)
-        options = {"start": f"{start:.3f}"} if start > 0 else {}
+        # A menu has no start position; only a takeover can carry one (0.2.1).
+        options = {"start": f"{start:.3f}"} if start > 0 and target != "menu" else {}
         self._played = True
         # UPDATE3 B1: every file remembers its session — device, target and
         # the settings B5 compares — so B2 and B6 can use it. It is set before
@@ -714,8 +715,9 @@ class MpvPlayer(PlayerBase):
             log.info("using the prepared disc")
         target = self._session[1] if self._session is not None else ""
         # 2. A resume position: seek when the position differs by more than
-        #    a second. A menu target never carries a start.
-        if target != "menu":
+        #    a second. A menu carries a start only when the movie that was
+        #    started from it is resumed (0.2.1, holds_menu_title).
+        if target != "menu" or start > 0:
             if abs(float(self._state["position"]) - start) > 1.0:
                 self.seek_to(start)
             self._state["position"] = start
@@ -727,7 +729,8 @@ class MpvPlayer(PlayerBase):
             self._set_property("sid", "no")
         elif not isinstance(sid, int) or isinstance(sid, bool):
             if target == "menu":
-                self._set_property("sid", "auto")
+                if not self._played:  # 0.2.1: a parked menu keeps the choice
+                    self._set_property("sid", "auto")
             else:
                 self._set_property("sid", "auto" if self._settings.subtitles_on else "no")
         self._played = True
@@ -834,6 +837,19 @@ class MpvPlayer(PlayerBase):
             self.prepared_changed.emit("opening")
         else:
             self.stop()
+
+    def holds_menu_title(self, device: str, playlist: int) -> bool:
+        """0.2.1: see ``PlayerBase``. UI thread only."""
+        session = self._session
+        return (
+            self._file_state == _FILE_OPEN
+            and self._prepared
+            and session is not None
+            and session[1] == "menu"
+            and self._take_over_reason(device, "menu") is None
+            and not self._state["menu_active"]
+            and self._ask_playlist() == playlist
+        )
 
     def _run_pending(self) -> None:
         """Run a waiting request. UI thread only (UPDATE3 A2).

@@ -71,6 +71,12 @@ _RULES: list[tuple[tuple[str, ...], str, str]] = [
         "Check that the disc is inserted and readable.",
     ),
     (("aacs error",), "Could not unlock this disc", ""),
+    (
+        ("couldn't start blu-ray hdmv playback",),
+        "The disc menu could not start",
+        "Close the app, open it again and try Disc menu once more. "
+        "All titles plays the movie without the menu.",
+    ),
 ]
 
 _BDJ_NOTICE_PATTERN = "uses bd-j menus"

@@ -1335,6 +1335,17 @@ The build follows `PLAN.md` section 12. A phase is ticked only when
   GPL as built into the bundled libmpv) and retires the "from memory"
   warning in PROGRESS.md's known issues.
 
+- 0.2.1: Back keeps a disc menu open, as it already did for a movie (this
+  replaces the UPDATE3 B6 rule that a menu playback is stopped). A tester
+  could not get back to a Java menu after Back. Closing the menu ends the
+  disc's Java program; a test with libbluray 1.5.2 on Linux showed that when
+  that shutdown is cut short by an error, every later Java menu fails until
+  the app restarts ("Title Context already destroyed"). That this is what
+  happened on the tester's PC is not proven: the log of that session is
+  missing. The UPDATE3 rule that a Java menu is never *prepared* stays: a
+  kept menu was started by the user. Start over, All titles and a disc
+  change still close the menu, so a later Disc menu is a second start.
+
 ## Done
 
 All ten phases are complete and `.venv/bin/python tools/check.py` passes:
@@ -2129,3 +2140,6 @@ entry. The commit belongs to the runner.
   the session lines (D5) really land in `app.log` at INFO on a real start —
   the tests run them against stubs, and `platform.platform()` reports the
   real Windows version only on Windows.
+- 0.2.1 on a real machine: Back from a Java menu, and from a movie started
+  in it, then Disc menu and Resume; and whether Disc menu still works after
+  Start over, which closes the disc's Java program.

@@ -1385,6 +1385,57 @@ def test_park_in_open_pauses_and_keeps_the_session(player: MpvPlayer, qapp: QApp
     assert not player._quiet
 
 
+def park_a_menu(player: MpvPlayer, active: bool) -> None:
+    player.load_disc("E:", "menu")
+    player._m.fire_event(mpv_stub.StubEvent(mpv_stub.MpvEventID.FILE_LOADED))
+    player._m.change("edition-list", ["title: 3 (01:52:10) (00800.mpls)", "Disc Menu"])
+    player._m.change("current-edition", 1 if active else 0)
+    player._m.change("disc-menu-active", active)
+    player._m.change("time-pos", 500.0)
+    player.park()
+
+
+def test_a_parked_menu_is_taken_over_without_a_second_opening(player: MpvPlayer) -> None:
+    """0.2.1: Back and then Disc menu must not start the disc's Java again."""
+    park_a_menu(player, active=True)
+    player.load_disc("E:", "menu")
+    assert len(player._m.loaded) == 1
+    assert player._m.commands == []  # no stop and no seek
+    assert player._m.properties["pause"] == "no"
+
+
+def test_a_parked_menu_keeps_the_subtitle_choice(player: MpvPlayer) -> None:
+    park_a_menu(player, active=False)
+    player._m.properties["sid"] = False  # how python-mpv reads "no"
+    player.load_disc("E:", "menu")
+    assert player._m.properties["sid"] is False
+
+
+def test_a_movie_kept_from_the_menu_resumes_at_the_position(player: MpvPlayer) -> None:
+    park_a_menu(player, active=False)
+    assert player.holds_menu_title("E:", 800)
+    player.load_disc("E:", "menu", 495.0)
+    assert player._m.commands == [("seek", 495.0, "absolute")]
+    assert len(player._m.loaded) == 1
+
+
+def test_holds_menu_title_only_for_that_parked_movie(player: MpvPlayer) -> None:
+    assert not player.holds_menu_title("E:", 800)  # nothing is open
+    park_a_menu(player, active=False)
+    assert not player.holds_menu_title("F:", 800)
+    assert not player.holds_menu_title("E:", 801)
+    player._m.change("disc-menu-active", True)
+    assert not player.holds_menu_title("E:", 800)  # the menu is on screen
+    player._m.change("disc-menu-active", False)
+    player.load_disc("E:", "menu")
+    assert not player.holds_menu_title("E:", 800)  # playing, not parked
+
+
+def test_a_fresh_menu_opening_never_gets_a_start(player: MpvPlayer) -> None:
+    player.load_disc("E:", "menu", 495.0)
+    assert "start" not in player._m.loaded[-1][-1]
+
+
 def test_park_in_opening_lets_the_opening_go_on_as_prepared(
     player: MpvPlayer, qapp: QApplication
 ) -> None:

@@ -100,3 +100,9 @@ def test_details_are_truncated() -> None:
 def test_lines_are_stripped_before_matching() -> None:
     result = explain(["   MMC open failed   "])
     assert result.title == "Could not talk to the drive"
+
+
+def test_a_disc_menu_that_cannot_start_says_what_to_do() -> None:
+    result = explain(["[bd] Couldn't start Blu-ray HDMV playback."])
+    assert result.title == "The disc menu could not start"
+    assert "open it again" in result.detail

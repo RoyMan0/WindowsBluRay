@@ -567,9 +567,9 @@ class MainWindow(QMainWindow):
 
     def _go_home(self) -> None:
         """Leave the playback screen: save the position, let the player rest
-        and show home. UPDATE3 B6: a drive disc with the setting on, played
-        without the menu, stays open — paused and quiet — so the next press
-        takes it over; every other case stops as before."""
+        and show home. UPDATE3 B6: a drive disc with the setting on stays
+        open — paused and quiet — so the next press takes it over; every
+        other case stops as before."""
         if self._stack.currentWidget() is not self._video:
             return
         # UPDATE3 D5: the session records the way back to the home page.
@@ -592,12 +592,14 @@ class MainWindow(QMainWindow):
         self._refresh_home_resume()
 
     def _can_park(self) -> bool:
-        """UPDATE3 B6: whether the resting player keeps the disc open."""
+        """UPDATE3 B6: whether the resting player keeps the disc open.
+
+        0.2.1: this includes a disc menu. Stopping it ends the disc's Java
+        program, and libbluray cannot always start one a second time.
+        """
         if self._disc is None or self._disc.kind is not SourceKind.DRIVE:
             return False
-        if not self._settings.prepare_discs:
-            return False
-        return self._play_target != "menu"
+        return self._settings.prepare_discs
 
     def _maybe_prepare(self) -> None:
         """UPDATE3 B4: open the disc in the background once a scan has put
@@ -665,13 +667,28 @@ class MainWindow(QMainWindow):
         log.info("started: menu")  # UPDATE3 D5
         self._save_progress()
         if self._play_target == "menu" and self._file_loaded:
-            self._menu_nav_playlist = self._player.current_playlist()
-            self._player.menu_command("menu")
-            if self._player.snapshot().get("paused"):
-                self._player.set_paused(False)  # a paused player shows no menu
-            self._menu_nav_timer.start()
+            self._return_to_menu()
             return
         self._play("menu", 0.0)
+
+    def _return_to_menu(self) -> None:
+        """Send ``discnav menu`` and start the wait that checks it."""
+        self._menu_nav_playlist = self._player.current_playlist()
+        self._player.menu_command("menu")
+        if self._player.snapshot().get("paused"):
+            self._player.set_paused(False)  # a paused player shows no menu
+        self._menu_nav_timer.start()
+
+    def _play_menu(self) -> None:
+        """Start the disc menu from the home page.
+
+        0.2.1: a disc kept open by Back is taken over inside ``_play``, so
+        its file is loaded at once. When it is in a movie that was started
+        from the menu, the menu still has to be asked for.
+        """
+        self._play("menu", 0.0)
+        if self._file_loaded and not self._player.snapshot().get("menu_active"):
+            self._return_to_menu()
 
     def _on_menu_nav_timeout(self) -> None:
         """UPDATE3 C2: the wait after ``discnav menu`` is over. The menu is
@@ -978,10 +995,16 @@ class MainWindow(QMainWindow):
         resumed = self._resume.resume(info.disc_id) if self._settings.resume_enabled else None
         if resumed is not None:
             target, start = resumed
+            entry = self._resume.get(info.disc_id)
+            if entry is not None and self._player.holds_menu_title(info.device, entry.playlist):
+                # 0.2.1: this movie was started from the disc menu and is
+                # still open, so it goes on without closing the menu.
+                target = "menu"
             log.info("started: resume")  # UPDATE3 D5
         elif self._settings.start_with_menu:
-            target, start = "menu", 0.0
             log.info("started: menu")  # UPDATE3 D5
+            self._play_menu()
+            return
         else:
             target, start = "longest", 0.0
             log.info("started: movie")  # UPDATE3 D5
@@ -997,7 +1020,7 @@ class MainWindow(QMainWindow):
         # UPDATE3 B4: the home page's Disc menu expects the menu next.
         self._remember_last_start("menu")
         log.info("started: menu")  # UPDATE3 D5
-        self._play("menu", 0.0)
+        self._play_menu()
 
     def _remember_last_start(self, what: str) -> None:
         """UPDATE3 B4: remember what the user pressed, so the next disc is

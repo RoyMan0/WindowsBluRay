@@ -1957,14 +1957,87 @@ def test_go_home_stops_a_folder_disc(qtbot: QtBot, tmp_path: Path) -> None:
     assert not player.called("park")
 
 
-def test_go_home_stops_a_menu_playback(qtbot: QtBot, tmp_path: Path) -> None:
-    """B6: a playback started with the menu is stopped, not parked."""
+def test_go_home_parks_a_menu_playback(qtbot: QtBot, tmp_path: Path) -> None:
+    """0.2.1: a disc menu stays open too. Closing it ends the disc's Java
+    program, and some discs cannot start it a second time."""
     win, player, mon = make_window(qtbot, tmp_path)
-    mon.disc_ready.emit(make_drive_disc())
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
     win._on_menu()
     win._go_home()
-    assert player.called("stop")
-    assert not player.called("park")
+    assert player.called("park")
+    assert not player.called("stop")
+
+
+def take_over_on_load(player: FakePlayer, monkeypatch: pytest.MonkeyPatch, active: bool) -> None:
+    """Make the fake answer ``load_disc`` as a takeover does: at once."""
+    load = player.load_disc
+
+    def load_disc(device: str, target: str, start: float = 0.0) -> None:
+        load(device, target, start)
+        player.state["menu_active"] = active
+        player.mark_loaded()
+
+    monkeypatch.setattr(player, "load_disc", load_disc)
+
+
+def test_disc_menu_goes_from_a_kept_movie_to_the_menu(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.2.1: Back during a movie that was started from the disc menu, then
+    Disc menu: the menu is asked for, not only the movie continued."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    win._on_menu()
+    win._go_home()
+    take_over_on_load(player, monkeypatch, active=False)
+    win._on_menu()
+    assert ("menu_command", ("menu", None, None)) in player.calls
+    assert win._menu_nav_timer.isActive()
+
+
+def test_disc_menu_shows_a_kept_menu_as_it_was(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.2.1: the kept disc is already in its menu, so nothing is sent."""
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    win._on_menu()
+    win._go_home()
+    take_over_on_load(player, monkeypatch, active=True)
+    win._on_menu()
+    assert not player.called("menu_command")
+
+
+def test_disc_menu_sends_nothing_while_the_disc_opens(qtbot: QtBot, tmp_path: Path) -> None:
+    win, player, mon = make_window(qtbot, tmp_path)
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    win._on_menu()
+    assert not player.called("menu_command")
+
+
+def test_resume_continues_a_movie_kept_open_from_the_menu(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.2.1: the movie on screen before Back was started from the disc menu;
+    Resume continues it instead of closing the menu's program."""
+    store = ResumeStore(tmp_path / "resume.json")
+    store.record("drive123", 800, 1000.0, 8000.0, "Drive Disc")
+    win, player, mon = make_window(qtbot, tmp_path, resume=store)
+    mon.disc_ready.emit(make_drive_disc(menu=MenuKind.BDJ))
+    win._on_play()
+    assert player.loaded is not None and player.loaded[1] == "mpls/00800"
+    win._go_home()
+    asked: list[tuple[str, int]] = []
+
+    def holds(device: str, playlist: int) -> bool:
+        asked.append((device, playlist))
+        return True
+
+    monkeypatch.setattr(player, "holds_menu_title", holds)
+    win._on_play()
+    assert asked == [("E:", 800)]
+    assert player.loaded[1] == "menu"
+    assert player.loaded[2] > 0
 
 
 def test_go_home_stops_when_the_setting_is_off(qtbot: QtBot, tmp_path: Path) -> None:

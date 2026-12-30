@@ -177,12 +177,16 @@ def collect_logs(logs_dir: Path) -> list[LogFile]:
 
 
 def mmbd_location() -> str:
-    """Whether ``libmmbd64.dll`` is beside the exe or in the libs folder.
+    """Whether ``libmmbd64.dll`` is in a folder where it can be found.
     Its presence only, never a path (UPDATE3 D2)."""
     if (paths.app_dir() / MMBD_LIBRARY).is_file():
         return "beside the exe"
     if (paths.libs_dir() / MMBD_LIBRARY).is_file():
         return "in the libs folder"
+    # libbluray looks in Windows' own system folder as well.
+    system_root = os.environ.get("SystemRoot", "").strip()
+    if system_root and (Path(system_root) / "System32" / MMBD_LIBRARY).is_file():
+        return "in the Windows system folder"
     return "not found"
 
 
